@@ -162,6 +162,14 @@ The **Device View** tab shows interactive visual representations of your control
 4. Choose format (PNG or PDF) and location
 5. Use for reference or printing
 
+**To export every device into one PDF (for a tablet):**
+1. Switch to **Device View** tab
+2. Click **"Export All Devices…"**
+3. Choose where to save the PDF
+4. Open it on a tablet or PC and swipe (or use the arrow keys) to move between devices; the bookmarks jump straight to one
+
+Every device in your profile that has a template gets a page, whether or not it is connected. Devices without a template are listed after the export.
+
 ### Exporting Your Profile
 
 All export buttons are in the top header. Exports respect your current view (default or detailed):
@@ -230,6 +238,7 @@ The application is built around four main tabs:
 - Populated with your custom action labels
 - Updates in real-time when labels change
 - Supports export to PNG or PDF
+- Export All Devices saves every device to one multi-page PDF
 
 #### Config Tab
 - **Connected Devices:** Lists all currently connected input devices
