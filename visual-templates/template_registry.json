@@ -285,10 +285,14 @@
         "VKB F16 MFD",
         "F-16 MFD",
         "FSM GA",
+        "FSM.GA",
         "VKB FSM-GA"
       ],
       "type": "mfd",
       "manufacturer": "VKB",
+      "product_ids": [
+        "2220231D-0000-0000-0000-504944564944"
+      ],
       "button_count": 25,
       "axis_count": 0,
       "hat_count": 0,

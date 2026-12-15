@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Auto-update** (#47) — SC Profile Editor now checks GitHub for a newer release each time it starts (and from a new **Check for Updates** button in the Config tab's **Updates** section). When one is out, a dialog shows its release notes; **Update Now** downloads the installer with a progress bar, closes the app, installs the update silently and reopens it. It warns first if the profile has unsaved changes. The status bar's version turns gold when an update is available and opens the release page when clicked. The installer is only downloaded from this project's GitHub releases and is checked against GitHub's SHA-256 checksum before it runs. Ported from Smart Citizen's updater. The installer now answers its "already installed" question with Yes on a silent run, so it no longer stops an unattended upgrade. 0.11.0 and earlier have no updater, so 0.12.0 itself is installed by hand.
+- **Export All Devices** (#46) — A new **Export All Devices…** button on the Device View tab saves one PDF with a page for every device in the profile that has a template, connected or not. Each page is the filled device diagram (the same one Export Graphic makes), flattened, with a title strip naming the template and its jsN slot and a PDF bookmark, so you can swipe or arrow-key between devices on a tablet or PC. Sticks with a SEM get a page per part; the Omni toggle picks standard or OTA EVO pages. Devices with no template are listed after the export.
+
+### Fixed
+- **Button-only and axis-only controllers missing from Config and Device View** (#43) — The bundled SDL 2.28.4 (from pygame 2.6.1) skips any DirectInput device with no axes or no buttons, so a VKB FSM-GA panel, a standalone SEM or VPC rudder pedals never showed as connected. SCPE now depends on `pygame-ce`, a drop-in fork with the same `import pygame` API that bundles SDL 2.32. Developers: `pip uninstall pygame` before `pip install -r requirements.txt`, since both install the `pygame` module.
+- **Setup ignored the Star Citizen profiles folder you picked** (#48) — The installer's Star Citizen Profiles Directory page now saves the folder to the app's settings, so the Config tab and Import start there. It used to be written from a procedure Inno Setup never calls. An upgrade offers the folder you already have, and a silent install (the in-app updater) leaves it alone.
+- **VKB NXT FSM.GA not matched to its template** — The FSM-GA template now matches the `FSM.GA` name the device reports and its product ID, so it shows in Device View.
+- **SEM page missing for sticks with a SEM attached** — A "Gladiator EVO L SEM" profile device now lists its VKB SEM template beside the stick template in Device View, not just the stick.
+
 ## [0.11.0] - 2026-11-20
 
 ### Fixed

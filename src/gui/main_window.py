@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                               QTextEdit, QTableWidget, QTableWidgetItem, QSplitter,
                               QLineEdit, QComboBox, QGroupBox, QCheckBox, QTabWidget,
                               QStyledItemDelegate, QDialog, QTextBrowser, QInputDialog,
-                              QListWidget, QListWidgetItem, QSystemTrayIcon, QMenu)
+                              QListWidget, QListWidgetItem, QSystemTrayIcon, QMenu,
+                              QApplication)
 from PyQt6.QtCore import Qt, QSortFilterProxyModel, QTimer, QUrl, QEvent, pyqtSignal
 from PyQt6.QtGui import QStandardItemModel, QStandardItem, QDesktopServices, QPixmap, QCursor, QIcon, QFont
 from PyQt6.QtGui import QAction
@@ -37,6 +38,9 @@ from parser.label_generator import LabelGenerator
 from models.profile_model import ControlProfile
 from utils.settings import AppSettings
 from utils.version import get_version
+from utils.app_updater import (AppUpdateCheckWorker, AppUpdateDownloadWorker,
+                               can_self_install, launch_installer)
+from gui.update_dialog import UpdateDialog
 from utils.device_splitter import get_device_for_input
 from gui.theme import action_button_stylesheet, get_title_color, BRAND_FONT_FAMILY
 
@@ -126,6 +130,14 @@ class MainWindow(QMainWindow):
 
         # Auto-load last profile after UI is shown (use QTimer to defer until after show())
         QTimer.singleShot(100, self.auto_load_last_profile)
+
+        # App self-update: one GitHub check per launch, after the window is up
+        self._update_check_worker = None
+        self._update_download_worker = None
+        self._update_progress = None
+        self._latest_release_url = None
+        self._manual_update_check = False
+        QTimer.singleShot(1500, lambda: self._run_app_update_check(manual=False))
 
     def setup_ui(self):
         """Set up the user interface"""
@@ -549,6 +561,15 @@ class MainWindow(QMainWindow):
 
         # Status bar
         self.statusBar().showMessage("Ready")
+        # Right-hand version indicator: turns gold and clickable when a newer
+        # release is found (mirrors smart-citizen).
+        self._version_indicator = QLabel(f"v{self.version}")
+        self._version_indicator.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        self._version_indicator.mousePressEvent = self._on_version_indicator_clicked
+        self.statusBar().addPermanentWidget(self._version_indicator)
+        self.config_tab.check_updates_requested.connect(
+            lambda: self._run_app_update_check(manual=True)
+        )
 
     def _refresh_title_style(self):
         """Re-apply the per-theme color to the title label. The branded font
@@ -668,11 +689,193 @@ class MainWindow(QMainWindow):
         # Call parent implementation for other events
         super().changeEvent(event)
 
+    # ── App self-update (ported from smart-citizen) ─────────────────────────
+
+    def _run_app_update_check(self, manual: bool) -> None:
+        """Start one AppUpdateCheckWorker; no-op if a check or download runs."""
+        if self._update_check_worker is not None or self._update_download_worker is not None:
+            logger.debug("Update check/download already running; ignoring request")
+            return
+        self._manual_update_check = manual
+        worker = AppUpdateCheckWorker(self)
+        self._update_check_worker = worker
+        worker.update_available.connect(self._on_update_available)
+        worker.up_to_date.connect(self._on_update_up_to_date)
+        worker.check_error.connect(self._on_update_check_error)
+        worker.check_finished.connect(self._on_update_check_finished)
+        self.config_tab.set_check_updates_enabled(False)
+        self.config_tab.set_update_status("Checking for updates…")
+        self.config_tab.update_status_label.setToolTip("")
+        worker.start()
+
+    def _on_update_check_finished(self) -> None:
+        worker = self._update_check_worker
+        self._update_check_worker = None
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+        if self._update_download_worker is None:
+            self.config_tab.set_check_updates_enabled(True)
+
+    def _on_update_available(self, latest: str, url: str, body: str,
+                             asset_url: str, asset_size: int,
+                             asset_sha256: str = "") -> None:
+        current = self.version
+        self._latest_release_url = url
+        self._version_indicator.setText(f"v{current} · Update available: v{latest}")
+        self._version_indicator.setStyleSheet(
+            "font-size: 11px; padding: 0 8px; color: #c9a961; font-weight: bold;"
+        )
+        self._version_indicator.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._version_indicator.setToolTip(f"Open the v{latest} release page")
+        self.config_tab.set_update_status(f"Version {latest} is available (you have {current}).")
+
+        # Auto-install only a verifiable installer: no SHA-256 from GitHub
+        # means the release page instead.
+        can_auto_update = bool(asset_url) and bool(asset_sha256) and can_self_install()
+        dlg = UpdateDialog(
+            self,
+            latest=latest,
+            current=current,
+            notes_html=self.markdown_to_html(body),
+            can_auto_update=can_auto_update,
+        )
+        dlg.exec()
+
+        if dlg.choice == UpdateDialog.CHOICE_UPDATE:
+            if self._confirm_discard_for_update():
+                self._start_update_download(latest, asset_url, asset_size, asset_sha256)
+        elif dlg.choice == UpdateDialog.CHOICE_OPEN_PAGE:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _confirm_discard_for_update(self) -> bool:
+        """The installer closes the app; warn first if the profile has unsaved edits."""
+        profile = self.current_profile
+        if profile is None or not getattr(profile, "is_modified", False):
+            return True
+        answer = QMessageBox.warning(
+            self,
+            "Unsaved Changes",
+            "The update closes SC Profile Editor, and your profile has unsaved "
+            "changes that would be lost.\n\nUpdate anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _on_update_up_to_date(self, current: str) -> None:
+        self._latest_release_url = None
+        self.config_tab.set_update_status(f"You have the latest version ({current}).")
+        if self._manual_update_check:
+            QMessageBox.information(
+                self, "No Updates",
+                f"You have the latest version of SC Profile Editor ({current}).",
+            )
+
+    def _on_update_check_error(self, message: str) -> None:
+        self.config_tab.set_update_status("Couldn't check for updates. Try again later.")
+        self.config_tab.update_status_label.setToolTip(message)
+        if self._manual_update_check:
+            QMessageBox.warning(
+                self, "Update Check Failed",
+                f"Couldn't reach GitHub to check for updates.\n\n{message}",
+            )
+
+    def _on_version_indicator_clicked(self, _event) -> None:
+        if self._latest_release_url:
+            QDesktopServices.openUrl(QUrl(self._latest_release_url))
+
+    def _start_update_download(self, latest: str, asset_url: str, asset_size: int,
+                               asset_sha256: str = "") -> None:
+        """Download the release installer with a progress dialog, then install."""
+        from PyQt6.QtWidgets import QProgressDialog
+
+        label = f"Downloading SC Profile Editor v{latest}…"
+        progress = QProgressDialog(label, "Cancel", 0, 100, self)
+        progress.setWindowTitle("Updating SC Profile Editor")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setValue(0)
+        self._update_progress = progress
+
+        worker = AppUpdateDownloadWorker(asset_url, asset_size, self,
+                                         expected_sha256=asset_sha256)
+        self._update_download_worker = worker
+        self.config_tab.set_check_updates_enabled(False)
+
+        def on_progress(done: int, total: int, msg: str) -> None:
+            if self._update_progress is None:
+                return
+            if total > 0:
+                self._update_progress.setMaximum(100)
+                self._update_progress.setValue(min(100, int(done * 100 / total)))
+            else:
+                self._update_progress.setMaximum(0)  # busy indicator
+            self._update_progress.setLabelText(f"{label}\n{msg}")
+
+        worker.progress.connect(on_progress)
+        worker.download_finished.connect(self._on_update_download_finished)
+        worker.download_error.connect(self._on_update_download_error)
+        worker.download_done.connect(self._on_update_download_done)
+        progress.canceled.connect(worker.requestInterruption)
+        worker.start()
+
+    def _close_update_progress(self) -> None:
+        if self._update_progress is not None:
+            self._update_progress.close()
+            self._update_progress = None
+
+    def _on_update_download_finished(self, installer_path: str) -> None:
+        self._close_update_progress()
+        if not launch_installer(installer_path):
+            QMessageBox.warning(
+                self, "Update Failed",
+                "The update installer couldn't be started. You can run it "
+                f"yourself from:\n\n{installer_path}",
+            )
+            return
+        logger.info("Exiting so the update installer can replace the app")
+        self.quit_application()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _on_update_download_error(self, message: str) -> None:
+        self._close_update_progress()
+        if "cancelled" in message.lower():
+            self.config_tab.set_update_status("Update download cancelled.")
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Update Download Failed")
+        box.setText(f"The update couldn't be downloaded.\n\n{message}")
+        page_btn = box.addButton("Open Release Page", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is page_btn and self._latest_release_url:
+            QDesktopServices.openUrl(QUrl(self._latest_release_url))
+
+    def _on_update_download_done(self) -> None:
+        worker = self._update_download_worker
+        self._update_download_worker = None
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+        self.config_tab.set_check_updates_enabled(True)
+
     def closeEvent(self, event):
         """Save window state before closing"""
         self.settings.set_window_geometry(self.saveGeometry())
         self.settings.set_window_state(self.saveState())
         logger.debug("Saved window state")
+
+        # Don't leave an update thread running while the app tears down
+        for worker in (self._update_check_worker, self._update_download_worker):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+                worker.wait(3000)
 
         # Hide and clean up tray icon when closing
         if self.tray_icon:

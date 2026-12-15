@@ -24,6 +24,21 @@ def setup_logging():
     )
 
 
+RUNNING_MUTEX_NAME = "SCProfileEditorRunning"
+
+
+def _hold_running_mutex():
+    """Create the named mutex installer.iss waits on; Windows only."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        return ctypes.windll.kernel32.CreateMutexW(None, False, RUNNING_MUTEX_NAME)
+    except Exception as e:  # never block startup on this
+        logging.getLogger(__name__).warning(f"Could not create app mutex: {e}")
+        return None
+
+
 def main():
     """Initialize and run the application"""
     # Setup logging first
@@ -67,6 +82,11 @@ def main():
             QMessageBox.StandardButton.Ok
         )
         sys.exit(0)
+
+    # Named mutex held for the life of the process. The in-app updater's
+    # silent Setup waits on it (installer.iss, CheckForMutexes) so it never
+    # replaces files while this copy is still shutting down.
+    running_mutex = _hold_running_mutex()  # noqa: F841 (kept alive on purpose)
 
     window = MainWindow()
     window.show()

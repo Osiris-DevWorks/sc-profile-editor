@@ -27,6 +27,8 @@ class ConfigTab(QWidget):
 
     # Signal emitted when connected devices change
     devices_changed = pyqtSignal(list)  # Emits list of connected devices
+    # Emitted when the user clicks Check for Updates (MainWindow runs the check)
+    check_updates_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -294,8 +296,33 @@ class ConfigTab(QWidget):
 
         layout.addWidget(tray_group)
 
+        # === UPDATES SECTION ===
+        updates_group = QGroupBox("Updates")
+        updates_layout = QHBoxLayout()
+        updates_layout.setContentsMargins(8, 5, 8, 8)
+        updates_group.setLayout(updates_layout)
+
+        self.update_status_label = QLabel("Checks GitHub for a new release each time the app starts.")
+        self.update_status_label.setProperty("role", "secondary")
+        self.update_status_label.setWordWrap(True)
+        updates_layout.addWidget(self.update_status_label, stretch=1)
+
+        self.check_updates_btn = QPushButton("Check for Updates")
+        self.check_updates_btn.clicked.connect(lambda: self.check_updates_requested.emit())
+        updates_layout.addWidget(self.check_updates_btn)
+
+        layout.addWidget(updates_group)
+
         # Load current filters into the list
         self.load_ignored_inputs()
+
+    def set_update_status(self, text: str):
+        """Show the result of the last update check next to the button."""
+        self.update_status_label.setText(text)
+
+    def set_check_updates_enabled(self, enabled: bool):
+        """Lock the button while a check or download is running."""
+        self.check_updates_btn.setEnabled(enabled)
 
     def _on_theme_changed(self, _index: int):
         """Defer the actual swap to the next event-loop tick. Calling

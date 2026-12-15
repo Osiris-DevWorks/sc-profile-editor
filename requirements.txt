@@ -6,7 +6,7 @@ python-docx>=1.1.0          # Word document generation
 reportlab>=4.0.0            # PDF generation
 PyMuPDF>=1.26.0             # PDF manipulation and form field handling
 Pillow>=10.1.0              # Image manipulation and graphics
-pygame>=2.0.0               # Cross-platform joystick/gamepad input detection
+pygame-ce>=2.5.6            # Joystick input (import name "pygame"). pygame-ce bundles SDL 2.32; classic pygame 2.6.1 ships SDL 2.28.4, which hides sticks with no axes or no buttons (#43)
 pynput>=1.7.0               # Keyboard and mouse input detection
 
 # Optional Dependencies - DEPRECATED (No longer needed)

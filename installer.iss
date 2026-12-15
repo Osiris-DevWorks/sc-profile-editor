@@ -70,8 +70,33 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; In-app auto-update: the app runs this installer with
+; /SILENT /NORESTART /SUPPRESSMSGBOXES /AUTOUPDATE=1 (src/utils/app_updater.py)
+; and exits. The entry above is skipped on silent runs, so this one reopens
+; the app once the upgrade finishes. runasoriginaluser keeps it unelevated.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: IsAutoUpdate
 
 [Code]
+function IsAutoUpdate(): Boolean;
+begin
+  { True when the app's in-app updater started this install (/AUTOUPDATE=1). }
+  Result := ExpandConstant('{param:AUTOUPDATE|0}') = '1';
+end;
+
+procedure WaitForAppToClose();
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while CheckForMutexes('SCProfileEditorRunning') and (Waited < 30000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+  if Waited > 0 then
+    Log('Waited ' + IntToStr(Waited) + ' ms for SC Profile Editor to close.');
+end;
+
 function GetUninstallString(): String;
 var
   sUnInstPath: String;
@@ -114,6 +139,35 @@ begin
     Result := 1;
 end;
 
+const
+  // Where the app's QSettings("SC Tools", "Star Citizen Profile Viewer")
+  // lives on Windows (src/utils/settings.py), and the value it reads.
+  SettingsRegPath = 'Software\SC Tools\Star Citizen Profile Viewer';
+  SCDirValueName = 'sc_profiles_directory';
+
+var
+  SCDirectoryPage: TInputDirWizardPage;
+
+procedure SaveSCDirectoryChoice();
+var
+  SCDirectoryPath: String;
+begin
+  // A silent run (the in-app updater included) never shows the page, so it
+  // must not overwrite the folder the user set in the Config tab.
+  if WizardSilent() then
+    Exit;
+  SCDirectoryPath := Trim(SCDirectoryPage.Values[0]);
+  // Only a real folder: on a PC without Star Citizen the page offers the
+  // RSI folder, which is worse than the app's own default.
+  if (SCDirectoryPath <> '') and DirExists(SCDirectoryPath) then
+  begin
+    if RegWriteStringValue(HKCU, SettingsRegPath, SCDirValueName, SCDirectoryPath) then
+      Log('Saved SC profiles directory: ' + SCDirectoryPath)
+    else
+      Log('WARNING: could not save SC profiles directory to the registry.');
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep=ssInstall) then
@@ -123,11 +177,11 @@ begin
       UnInstallOldVersion();
     end;
   end;
+  // The folder picked on the Star Citizen Profiles page. This used to sit in
+  // a CurFinished procedure, which is not an Inno Setup event, so it never ran.
+  if (CurStep=ssPostInstall) then
+    SaveSCDirectoryChoice();
 end;
-
-var
-  SCDirectoryPage: TInputDirWizardPage;
-  SCDirectoryPath: String;
 
 function InitializeSetup(): Boolean;
 var
@@ -141,13 +195,21 @@ begin
   UninstallString := GetUninstallString();
   if UninstallString <> '' then
   begin
-    // Show custom dialog with three options
-    ButtonPressed := MsgBox('Star Citizen Profile Editor is already installed.' + #13#10 + #13#10 +
+    // The in-app updater exits right after starting Setup. Wait (up to 30 s)
+    // for it to close, by the mutex it holds while running (src/main.py), so
+    // the old version is never uninstalled while its files are still open.
+    if IsAutoUpdate() then
+      WaitForAppToClose();
+
+    // Show custom dialog with three options. SuppressibleMsgBox so a
+    // /SUPPRESSMSGBOXES run (the in-app updater) takes YES (upgrade) instead
+    // of stopping on a box nobody can see.
+    ButtonPressed := SuppressibleMsgBox('Star Citizen Profile Editor is already installed.' + #13#10 + #13#10 +
                             'Choose an option:' + #13#10 +
                             '  - Click YES to uninstall the old version and install this new version' + #13#10 +
                             '  - Click NO to uninstall the old version only (without installing)' + #13#10 +
                             '  - Click CANCEL to exit without making any changes',
-                            mbConfirmation, MB_YESNOCANCEL);
+                            mbConfirmation, MB_YESNOCANCEL, IDYES);
 
     case ButtonPressed of
       IDYES: begin
@@ -172,11 +234,13 @@ procedure InitializeWizard();
 var
   DefaultPath: String;
 begin
-  // Create custom page for Star Citizen directory selection
-  DefaultPath := ExpandConstant('{#MyAppVersion}');
-
-  // Check if default SC directory exists
-  if DirExists('C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\USER\Client\0\Controls\Mappings') then
+  // Create custom page for Star Citizen directory selection.
+  // An upgrade offers the folder already saved in the app's settings.
+  if not RegQueryStringValue(HKCU, SettingsRegPath, SCDirValueName, DefaultPath) then
+    DefaultPath := '';
+  if DefaultPath <> '' then
+    Log('Offering the saved SC profiles directory: ' + DefaultPath)
+  else if DirExists('C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\USER\Client\0\Controls\Mappings') then
     DefaultPath := 'C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\USER\Client\0\Controls\Mappings'
   else
     DefaultPath := 'C:\Program Files\Roberts Space Industries';
@@ -194,31 +258,7 @@ begin
   SCDirectoryPage.Values[0] := DefaultPath;
 end;
 
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  // Store the selected directory path
-  if CurPageID = SCDirectoryPage.ID then
-  begin
-    SCDirectoryPath := SCDirectoryPage.Values[0];
-  end;
-end;
-
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
   // Empty - just to satisfy the syntax
-end;
-
-procedure CurFinished(LastStep: TSetupStep);
-var
-  RegPath: String;
-begin
-  if LastStep = ssPostInstall then
-  begin
-    // Save the SC directory to registry
-    if SCDirectoryPath <> '' then
-    begin
-      RegPath := 'Software\SC Tools\Star Citizen Profile Viewer';
-      RegWriteStringValue(HKCU, RegPath, 'sc_profiles_directory', SCDirectoryPath);
-    end;
-  end;
 end;
