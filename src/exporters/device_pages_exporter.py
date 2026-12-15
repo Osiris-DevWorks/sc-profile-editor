@@ -87,6 +87,14 @@ def build_device_pages_pdf(pages: Iterable[DevicePage], output_path: str) -> int
     return count
 
 
+_OTA_RE = re.compile(r'\bOTA\b', re.IGNORECASE)
+
+
+def _is_ota(name: str) -> bool:
+    """True for an Omni Throttle Adapter template (OTA as a word, not 'ROTARY')."""
+    return bool(_OTA_RE.search(name))
+
+
 def choose_template_variants(templates: List, omni: bool) -> List:
     """Pick which matching templates of one device get a page.
 
@@ -107,8 +115,8 @@ def choose_template_variants(templates: List, omni: bool) -> List:
     chosen = []
     for t in templates:
         group = groups[key(t)]
-        is_ota = 'OTA' in t.name.upper()
-        has_other_kind = any(('OTA' in g.name.upper()) != is_ota for g in group)
+        is_ota = _is_ota(t.name)
+        has_other_kind = any(_is_ota(g.name) != is_ota for g in group)
         if not has_other_kind or is_ota == omni:
             chosen.append(t)
     return chosen

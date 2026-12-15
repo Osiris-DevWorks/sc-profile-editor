@@ -705,6 +705,7 @@ class MainWindow(QMainWindow):
         worker.check_finished.connect(self._on_update_check_finished)
         self.config_tab.set_check_updates_enabled(False)
         self.config_tab.set_update_status("Checking for updates…")
+        self.config_tab.update_status_label.setToolTip("")
         worker.start()
 
     def _on_update_check_finished(self) -> None:
@@ -729,7 +730,9 @@ class MainWindow(QMainWindow):
         self._version_indicator.setToolTip(f"Open the v{latest} release page")
         self.config_tab.set_update_status(f"Version {latest} is available (you have {current}).")
 
-        can_auto_update = bool(asset_url) and can_self_install()
+        # Auto-install only a verifiable installer: no SHA-256 from GitHub
+        # means the release page instead.
+        can_auto_update = bool(asset_url) and bool(asset_sha256) and can_self_install()
         dlg = UpdateDialog(
             self,
             latest=latest,

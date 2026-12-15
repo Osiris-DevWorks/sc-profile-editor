@@ -318,3 +318,18 @@ def test_release_asset_name_matches_picker():
     m = re.search(r"OutputBaseFilename=(\S+)", text)
     name = m.group(1).replace("{#MyAppVersion}", "0.12.0") + ".exe"
     assert pick_installer_asset([_asset(name)]) is not None
+
+
+def test_installer_waits_on_the_apps_mutex():
+    main_src = (Path(ROOT) / "src" / "main.py").read_text(encoding="utf-8")
+    m = re.search(r'RUNNING_MUTEX_NAME = "([^"]+)"', main_src)
+    assert m
+    _, code = _code_section()
+    assert f"CheckForMutexes('{m.group(1)}')" in code
+    setup = code.split("function InitializeSetup", 1)[1]
+    assert "WaitForAppToClose();" in setup.split("SuppressibleMsgBox", 1)[0]
+
+
+def test_auto_install_needs_a_checksum():
+    mw = (Path(ROOT) / "src" / "gui" / "main_window.py").read_text(encoding="utf-8")
+    assert "can_auto_update = bool(asset_url) and bool(asset_sha256) and can_self_install()" in mw

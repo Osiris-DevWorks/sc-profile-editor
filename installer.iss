@@ -83,6 +83,20 @@ begin
   Result := ExpandConstant('{param:AUTOUPDATE|0}') = '1';
 end;
 
+procedure WaitForAppToClose();
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while CheckForMutexes('SCProfileEditorRunning') and (Waited < 30000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+  if Waited > 0 then
+    Log('Waited ' + IntToStr(Waited) + ' ms for SC Profile Editor to close.');
+end;
+
 function GetUninstallString(): String;
 var
   sUnInstPath: String;
@@ -181,10 +195,11 @@ begin
   UninstallString := GetUninstallString();
   if UninstallString <> '' then
   begin
-    // The in-app updater exits right after starting Setup. Give it a moment
-    // to release SCProfileEditor.exe before the old version is uninstalled.
+    // The in-app updater exits right after starting Setup. Wait (up to 30 s)
+    // for it to close, by the mutex it holds while running (src/main.py), so
+    // the old version is never uninstalled while its files are still open.
     if IsAutoUpdate() then
-      Sleep(2000);
+      WaitForAppToClose();
 
     // Show custom dialog with three options. SuppressibleMsgBox so a
     // /SUPPRESSMSGBOXES run (the in-app updater) takes YES (upgrade) instead

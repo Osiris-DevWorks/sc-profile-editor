@@ -635,7 +635,13 @@ class QtPdfDeviceWidget(QWidget):
                     # matches only the stick template, by product ID and by
                     # its side, so fall back to the SEM template by type.
                     import re
-                    sem_id = 'vkb_sem_v' if re.search(r'SEM[- ]?V\b', raw_device_name.upper()) else 'vkb_sem'
+                    name_upper = raw_device_name.upper()
+                    if 'NXT' in name_upper:
+                        sem_id = 'vkb_sem_standalone'
+                    elif re.search(r'SEM[- ]?V\b', name_upper):
+                        sem_id = 'vkb_sem_v'
+                    else:
+                        sem_id = 'vkb_sem'
                     sem_templates = [t for t in self.pdf_manager.templates if t.id == sem_id]
 
                 # Deduplicate: only add SEM templates if not already in combo
@@ -957,10 +963,13 @@ class QtPdfDeviceWidget(QWidget):
             # Get joystick index for this device. VID/PID-first match — falls
             # back to name match when the profile or connected device lacks
             # a parseable DirectInput product GUID.
-            js_index = self.device_mapper.get_js_index_for_device(
-                self.current_device or "",
-                vid_pid=self._current_device_vid_pid(),
-            )
+            # Export All Devices pins the slot from the profile entry, so two
+            # sticks of the same model each get their own bindings.
+            js_index = getattr(self, '_forced_js_index', None) or \
+                self.device_mapper.get_js_index_for_device(
+                    self.current_device or "",
+                    vid_pid=self._current_device_vid_pid(),
+                )
 
             if js_index is None:
                 logger.warning(f"No JS index found for device: {self.current_device}")
@@ -1549,6 +1558,7 @@ class QtPdfDeviceWidget(QWidget):
                  self.current_field_values, dict(getattr(self, 'field_full_labels', {})))
         temp_dir = tempfile.mkdtemp(prefix="scpe_devices_")
         pages = []
+        failed = []        # template names whose page could not be made
         try:
             for i, (display_text, (device_name, instance, template_name)) in enumerate(entries):
                 progress.setValue(i)
@@ -1560,22 +1570,26 @@ class QtPdfDeviceWidget(QWidget):
                 template = self.find_template_by_name(template_name)
                 if not template or not os.path.exists(template.pdf_path):
                     logger.warning(f"Export all: no template file for {template_name}")
+                    failed.append(template_name)
                     continue
                 self.current_device = device_name
                 self.current_device_instance = instance
                 self.current_template_search_name = template_name
                 self.current_template = template
-                field_values = self.get_field_values_for_device()
+                # Entries come from the profile, whose instance is the js slot.
+                js_index = f"js{instance}" if isinstance(instance, int) and instance > 0 else None
+                self._forced_js_index = js_index
+                try:
+                    field_values = self.get_field_values_for_device()
+                finally:
+                    self._forced_js_index = None
 
                 page_pdf = os.path.join(temp_dir, f"page_{i:02d}.pdf")
                 if not self.pdf_manager.populate_pdf(template, field_values, page_pdf):
                     logger.warning(f"Export all: failed to fill {template_name}")
+                    failed.append(template_name)
                     continue
 
-                js_index = None
-                if self.device_mapper:
-                    js_index = self.device_mapper.get_js_index_for_device(
-                        device_name, vid_pid=self._current_device_vid_pid())
                 title = f"{template.name} · {js_index}" if js_index else template.name
                 pages.append(DevicePage(title=title, pdf_path=page_pdf))
 
@@ -1592,6 +1606,9 @@ class QtPdfDeviceWidget(QWidget):
                 and d.product_name not in covered})
             note = ("\n\nNo template yet, so not included:\n" + "\n".join(no_template)
                     if no_template else "")
+            if failed:
+                note += ("\n\nCould not render, so not included:\n"
+                         + "\n".join(sorted(set(failed))))
             QMessageBox.information(
                 self, "Success",
                 f"Exported {count} device page(s) to:\n{file_path}\n\n"

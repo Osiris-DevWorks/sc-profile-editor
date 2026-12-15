@@ -90,6 +90,12 @@ class TestChooseTemplateVariants(unittest.TestCase):
         self.assertEqual(self.names(ts, False), ["VKB SEM", "VKB Gunfighter SCG OTA (Right)"])
         self.assertEqual(self.names(ts, True), ["VKB SEM", "VKB Gunfighter SCG OTA (Right)"])
 
+    def test_ota_is_a_word_not_a_substring(self):
+        # ROTARY / TOTAL hold the letters OTA but are not OTA templates.
+        ts = [t("Acme Rotary (Left)"), t("Acme Rotary OTA (Left)")]
+        self.assertEqual(self.names(ts, False), ["Acme Rotary (Left)"])
+        self.assertEqual(self.names(ts, True), ["Acme Rotary OTA (Left)"])
+
     def test_sides_are_independent(self):
         ts = [t("VKB Gladiator SCG (Left)"), t("VKB Gladiator SCG OTA (Right)")]
         self.assertEqual(self.names(ts, False), [x.name for x in ts])
@@ -140,6 +146,37 @@ class TestExportAllDevicesWidget(unittest.TestCase):
             self.assertTrue(titles[0].startswith("VKB Gladiator SCG (Right) · js"))
             doc.close()
         self.assertEqual((w.current_device, w.current_template_search_name), before)
+
+    def test_twin_sticks_each_get_their_own_slot(self):
+        # Two sticks of one model: each page must carry its own jsN and labels.
+        import copy
+        from unittest import mock
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from gui.qtpdf_device_widget import QtPdfDeviceWidget
+
+        profile = copy.deepcopy(self.widget.current_profile)
+        sticks = sorted((d for d in profile.devices if d.device_type == 'joystick'),
+                        key=lambda d: d.instance)
+        self.assertGreaterEqual(len(sticks), 2)
+        for d in sticks:
+            d.product_name = sticks[0].product_name
+        w = QtPdfDeviceWidget(os.path.join(ROOT, "visual-templates"))
+        w.load_profile(profile)
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "twins.pdf")
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(out, "")), \
+                 mock.patch.object(QMessageBox, "information"), \
+                 mock.patch.object(QMessageBox, "critical") as crit:
+                w.export_all_devices()
+            crit.assert_not_called()
+            doc = pymupdf.open(out)
+            titles = [entry[1] for entry in doc.get_toc()]
+            texts = [page.get_text() for page in doc]
+            doc.close()
+        slots = [title.rsplit("· ", 1)[-1] for title in titles]
+        self.assertEqual(len(set(slots)), len(slots), titles)
+        self.assertEqual(slots[:2], [f"js{sticks[0].instance}", f"js{sticks[1].instance}"])
+        self.assertNotEqual(texts[0], texts[1])
 
 
 if __name__ == "__main__":
