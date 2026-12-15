@@ -42,3 +42,10 @@ The living tester checklist for the release in progress. Amr runs it on the `bui
 - [ ] Uninstall SCPE, then in Config note nothing. Run the 0.12.0 preview Setup and on the **Star Citizen Profiles Directory** page pick a different existing folder (e.g. your Mappings folder on another drive). Finish and start the app: Config → **Star Citizen Profiles Directory** shows that folder.
 - [ ] Run the same Setup again over it: the page now pre-fills with the folder you picked, not the default.
 - [ ] In the app, change the folder in Config and save. Then do an in-app update (or run the Setup with `/SILENT`): afterwards Config still shows the folder you set in the app.
+
+### #43: Button-only and axis-only sticks detected
+
+- [ ] With the VKB FSM-GA and standalone NXT SEM plugged in, **Config → Connected Devices** lists both.
+- [ ] Device View (with **Show disconnected devices** off) lists **VKB FSM-GA** and **VKB SEM (Standalone)** and shows their labels.
+- [ ] Remap a FSM-GA button with **Detect Input**: the press is detected as the right jsN button.
+- [ ] If you have axis-only pedals (e.g. VPC rudder pedals with no buttons), they show in Connected Devices too.
