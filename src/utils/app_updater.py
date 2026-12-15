@@ -16,6 +16,7 @@ directly.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -43,6 +44,12 @@ DOWNLOAD_CHUNK_BYTES = 256 * 1024
 # SCProfileEditor-v0.11.0-Setup.exe (installer.iss OutputBaseFilename).
 # Anchored full match so any other asset (zips, checksums) is never picked.
 _INSTALLER_ASSET_RE = re.compile(r"scprofileeditor-v?.+-setup\.exe", re.IGNORECASE)
+# The only place an installer is downloaded from: this repo's release assets.
+# An asset URL anywhere else is ignored, so a tampered payload can't point
+# the updater at another host.
+RELEASE_DOWNLOAD_PREFIX = (
+    "https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/"
+)
 
 # Switches for the downloaded installer. /SILENT shows only a progress bar,
 # /SUPPRESSMSGBOXES answers installer.iss's "already installed" box with its
@@ -89,12 +96,15 @@ def is_newer(latest: str, current: str) -> bool:
     return lt > ct
 
 
-def pick_installer_asset(assets) -> Optional[tuple[str, int]]:
-    """Return ``(download_url, size_bytes)`` of the Setup.exe asset, or None.
+def pick_installer_asset(assets) -> Optional[tuple[str, int, str]]:
+    """Return ``(download_url, size_bytes, sha256_hex)`` of the Setup.exe, or None.
 
-    *assets* is the ``assets`` array of a GitHub release payload. A release
-    without the installer attached (or with malformed entries) returns None,
-    and the caller falls back to opening the release page.
+    *assets* is the ``assets`` array of a GitHub release payload. Only an
+    asset served from this repo's release downloads counts. ``sha256_hex`` is
+    GitHub's ``digest`` for the asset (``"sha256:<hex>"``), or "" when the
+    release predates GitHub publishing digests. A release without the
+    installer (or with malformed entries) returns None, and the caller falls
+    back to opening the release page.
     """
     if not assets:
         return None
@@ -103,10 +113,18 @@ def pick_installer_asset(assets) -> Optional[tuple[str, int]]:
             name = (asset.get("name") or "").strip()
             url = (asset.get("browser_download_url") or "").strip()
             size = int(asset.get("size") or 0)
+            digest = (asset.get("digest") or "").strip()
         except (AttributeError, TypeError, ValueError):
             continue
-        if url and _INSTALLER_ASSET_RE.fullmatch(name):
-            return (url, size)
+        if not (url.startswith(RELEASE_DOWNLOAD_PREFIX)
+                and _INSTALLER_ASSET_RE.fullmatch(name)):
+            continue
+        sha256 = ""
+        if digest.lower().startswith("sha256:"):
+            candidate = digest[7:].strip().lower()
+            if re.fullmatch(r"[0-9a-f]{64}", candidate):
+                sha256 = candidate
+        return (url, size, sha256)
     return None
 
 
@@ -134,9 +152,10 @@ class AppUpdateCheckWorker(QThread):
     always ``check_finished`` so the owner can clean up.
     """
 
-    # (latest_version, release_page_url, body, asset_url, asset_size_bytes)
-    # asset_url is "" (size 0) when the release has no installer asset.
-    update_available = pyqtSignal(str, str, str, str, int)
+    # (latest_version, release_page_url, body, asset_url, asset_size_bytes,
+    # asset_sha256). asset_url is "" (size 0) when the release has no
+    # installer asset; asset_sha256 is "" when GitHub gave no digest.
+    update_available = pyqtSignal(str, str, str, str, int, str)
     up_to_date = pyqtSignal(str)        # (current_version)
     check_error = pyqtSignal(str)       # (error_message)
     check_finished = pyqtSignal()
@@ -183,12 +202,14 @@ class AppUpdateCheckWorker(QThread):
         if is_newer(tag, current):
             latest = tag.lstrip("vV")
             asset = pick_installer_asset(payload.get("assets"))
-            asset_url, asset_size = asset if asset else ("", 0)
+            asset_url, asset_size, asset_sha256 = asset if asset else ("", 0, "")
             logger.info(
                 f"App update available: {latest} (current {current}, "
                 f"installer asset: {'yes' if asset_url else 'no'})"
             )
-            self.update_available.emit(latest, url, body, asset_url, asset_size)
+            self.update_available.emit(
+                latest, url, body, asset_url, asset_size, asset_sha256
+            )
         else:
             logger.info(f"App is up to date at {current}")
             self.up_to_date.emit(current)
@@ -210,10 +231,11 @@ class AppUpdateDownloadWorker(QThread):
     download_done = pyqtSignal()
 
     def __init__(self, url: str, expected_size: int = 0, parent=None,
-                 dest_dir: Optional[Path] = None):
+                 dest_dir: Optional[Path] = None, expected_sha256: str = ""):
         super().__init__(parent)
         self._url = url
         self._expected_size = expected_size
+        self._expected_sha256 = (expected_sha256 or "").lower()
         self._dest_dir = dest_dir
 
     def run(self) -> None:
@@ -241,6 +263,7 @@ class AppUpdateDownloadWorker(QThread):
                 if total <= 0:
                     total = self._expected_size
                 done = 0
+                hasher = hashlib.sha256()
                 with open(part, "wb") as fh:
                     while True:
                         if self.isInterruptionRequested():
@@ -249,12 +272,18 @@ class AppUpdateDownloadWorker(QThread):
                         if not chunk:
                             break
                         fh.write(chunk)
+                        hasher.update(chunk)
                         done += len(chunk)
                         self.progress.emit(
                             done, total, download_progress_message(done, total)
                         )
             if self.isInterruptionRequested():
                 raise InterruptedError("Download cancelled")
+            if self._expected_sha256 and hasher.hexdigest() != self._expected_sha256:
+                raise ValueError(
+                    "Downloaded installer does not match the release's SHA-256 "
+                    "checksum; it was deleted"
+                )
             part.replace(target)
             logger.info(f"Update installer downloaded to {target}")
             self.download_finished.emit(str(target))

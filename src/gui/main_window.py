@@ -717,7 +717,8 @@ class MainWindow(QMainWindow):
             self.config_tab.set_check_updates_enabled(True)
 
     def _on_update_available(self, latest: str, url: str, body: str,
-                             asset_url: str, asset_size: int) -> None:
+                             asset_url: str, asset_size: int,
+                             asset_sha256: str = "") -> None:
         current = self.version
         self._latest_release_url = url
         self._version_indicator.setText(f"v{current} · Update available: v{latest}")
@@ -740,7 +741,7 @@ class MainWindow(QMainWindow):
 
         if dlg.choice == UpdateDialog.CHOICE_UPDATE:
             if self._confirm_discard_for_update():
-                self._start_update_download(latest, asset_url, asset_size)
+                self._start_update_download(latest, asset_url, asset_size, asset_sha256)
         elif dlg.choice == UpdateDialog.CHOICE_OPEN_PAGE:
             QDesktopServices.openUrl(QUrl(url))
 
@@ -781,7 +782,8 @@ class MainWindow(QMainWindow):
         if self._latest_release_url:
             QDesktopServices.openUrl(QUrl(self._latest_release_url))
 
-    def _start_update_download(self, latest: str, asset_url: str, asset_size: int) -> None:
+    def _start_update_download(self, latest: str, asset_url: str, asset_size: int,
+                               asset_sha256: str = "") -> None:
         """Download the release installer with a progress dialog, then install."""
         from PyQt6.QtWidgets import QProgressDialog
 
@@ -795,7 +797,8 @@ class MainWindow(QMainWindow):
         progress.setValue(0)
         self._update_progress = progress
 
-        worker = AppUpdateDownloadWorker(asset_url, asset_size, self)
+        worker = AppUpdateDownloadWorker(asset_url, asset_size, self,
+                                         expected_sha256=asset_sha256)
         self._update_download_worker = worker
         self.config_tab.set_check_updates_enabled(False)
 

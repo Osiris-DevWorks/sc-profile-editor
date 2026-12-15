@@ -63,7 +63,10 @@ class TestIsNewer:
         assert not is_newer("", "")
 
 
-def _asset(name, url="https://example.com/dl", size=1000):
+DL = "https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/"
+
+
+def _asset(name, url="https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/dl", size=1000):
     return {"name": name, "browser_download_url": url, "size": size}
 
 
@@ -71,7 +74,7 @@ class TestPickInstallerAsset:
     def test_real_release_asset_name(self):
         # The name the v0.11.0 release actually carries.
         assets = [_asset("SCProfileEditor-v0.11.0-Setup.exe", size=55_000_000)]
-        assert pick_installer_asset(assets) == ("https://example.com/dl", 55_000_000)
+        assert pick_installer_asset(assets) == (DL + "dl", 55_000_000, "")
 
     def test_none_and_empty(self):
         assert pick_installer_asset(None) is None
@@ -79,11 +82,11 @@ class TestPickInstallerAsset:
 
     def test_among_other_assets(self):
         assets = [
-            _asset("SCProfileEditor-v0.12.0.zip", url="https://example.com/zip"),
-            _asset("checksums.txt", url="https://example.com/txt"),
-            _asset("SCProfileEditor-v0.12.0-Setup.exe", url="https://example.com/exe"),
+            _asset("SCProfileEditor-v0.12.0.zip", url="https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/zip"),
+            _asset("checksums.txt", url="https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/txt"),
+            _asset("SCProfileEditor-v0.12.0-Setup.exe", url="https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/exe"),
         ]
-        assert pick_installer_asset(assets) == ("https://example.com/exe", 1000)
+        assert pick_installer_asset(assets) == (DL + "exe", 1000, "")
 
     def test_case_insensitive(self):
         assert pick_installer_asset([_asset("scprofileeditor-v0.12.0-setup.EXE")])
@@ -102,16 +105,35 @@ class TestPickInstallerAsset:
             None,
             "just-a-string",
             {"name": "SCProfileEditor-v0.12.0-Setup.exe",
-             "browser_download_url": "https://example.com/bad", "size": "nope"},
-            _asset("SCProfileEditor-v0.12.0-Setup.exe", url="https://example.com/good"),
+             "browser_download_url": "https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/bad", "size": "nope"},
+            _asset("SCProfileEditor-v0.12.0-Setup.exe", url="https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/good"),
         ]
-        assert pick_installer_asset(assets) == ("https://example.com/good", 1000)
+        assert pick_installer_asset(assets) == (DL + "good", 1000, "")
+
+    @pytest.mark.parametrize("url", [
+        "https://example.com/SCProfileEditor-v0.12.0-Setup.exe",
+        "http://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/x.exe",
+        "https://github.com/someone-else/sc-profile-editor/releases/download/v0.12.0/x.exe",
+    ])
+    def test_rejects_other_hosts(self, url):
+        assert pick_installer_asset([_asset("SCProfileEditor-v0.12.0-Setup.exe", url=url)]) is None
+
+    def test_reads_sha256_digest(self):
+        a = _asset("SCProfileEditor-v0.12.0-Setup.exe")
+        a["digest"] = "sha256:" + "AB" * 32
+        assert pick_installer_asset([a])[2] == "ab" * 32
+
+    @pytest.mark.parametrize("digest", ["", "md5:abc", "sha256:xyz", None])
+    def test_unusable_digest_is_empty(self, digest):
+        a = _asset("SCProfileEditor-v0.12.0-Setup.exe")
+        a["digest"] = digest
+        assert pick_installer_asset([a])[2] == ""
 
     def test_missing_url_and_size(self):
         assert pick_installer_asset([{"name": "SCProfileEditor-v1.0.0-Setup.exe"}]) is None
         only_url = {"name": "SCProfileEditor-v1.0.0-Setup.exe",
-                    "browser_download_url": "https://example.com/exe"}
-        assert pick_installer_asset([only_url]) == ("https://example.com/exe", 0)
+                    "browser_download_url": "https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/exe"}
+        assert pick_installer_asset([only_url]) == (DL + "exe", 0, "")
 
 
 def test_progress_message():
@@ -153,17 +175,17 @@ class TestCheckWorker:
             "html_url": "https://github.com/x/releases/tag/v0.12.0",
             "body": "## Notes",
             "assets": [_asset("SCProfileEditor-v0.12.0-Setup.exe",
-                              url="https://example.com/setup.exe", size=99)],
+                              url="https://github.com/Osiris-DevWorks/sc-profile-editor/releases/download/v0.12.0/setup.exe", size=99)],
         }, monkeypatch=monkeypatch)
         assert got["available"] == ("0.12.0", "https://github.com/x/releases/tag/v0.12.0",
-                                    "## Notes", "https://example.com/setup.exe", 99)
+                                    "## Notes", DL + "setup.exe", 99, "")
         assert got["up_to_date"] is None and got["error"] is None
         assert got["finished"] == 1
 
     def test_update_without_installer_asset(self, tmp_path, monkeypatch):
         got = _run_check(tmp_path, {"tag_name": "v0.12.0", "html_url": "u"},
                          monkeypatch=monkeypatch)
-        assert got["available"] == ("0.12.0", "u", "", "", 0)
+        assert got["available"] == ("0.12.0", "u", "", "", 0, "")
 
     def test_up_to_date(self, tmp_path, monkeypatch):
         got = _run_check(tmp_path, {"tag_name": "v0.11.0"}, monkeypatch=monkeypatch)
@@ -219,6 +241,27 @@ class TestDownloadWorker:
         assert not list(dest.glob("*.part"))
         assert got["progress"][-1][0] == 5000
         assert len(got["progress"]) == 5
+
+    def test_checksum_match_and_mismatch(self, tmp_path):
+        import hashlib
+        src = tmp_path / "SCProfileEditor-v0.12.0-Setup.exe"
+        src.write_bytes(b"installer bytes")
+        good = hashlib.sha256(b"installer bytes").hexdigest()
+        ok = AppUpdateDownloadWorker(src.as_uri(), 0, dest_dir=tmp_path / "a",
+                                     expected_sha256=good.upper())
+        paths = []
+        ok.download_finished.connect(paths.append)
+        ok.run()
+        assert paths and Path(paths[0]).read_bytes() == b"installer bytes"
+
+        bad = AppUpdateDownloadWorker(src.as_uri(), 0, dest_dir=tmp_path / "b",
+                                      expected_sha256="0" * 64)
+        errors, done = [], []
+        bad.download_error.connect(errors.append)
+        bad.download_finished.connect(done.append)
+        bad.run()
+        assert errors and "SHA-256" in errors[0] and not done
+        assert not list((tmp_path / "b").glob("*"))
 
     def test_failure_leaves_no_part_file(self, tmp_path):
         dest = tmp_path / "dest"
