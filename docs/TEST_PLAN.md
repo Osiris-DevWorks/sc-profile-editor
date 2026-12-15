@@ -21,3 +21,16 @@ The living tester checklist for the release in progress. Amr runs it on the `bui
 - [ ] With an EVO stick in the profile, toggle **Omni** and export again: the EVO page switches to the OTA template.
 - [ ] After exporting, the Device View still shows the device that was selected before, and clicking a field still edits that device.
 - [ ] Cancel in the Save dialog: nothing is written and no message appears.
+
+### #47: Auto-update
+
+- [ ] Install the 0.12.0 preview build and start it. About 2 seconds after the window opens, nothing pops up (no newer release exists yet), and Config → **Updates** reads "You have the latest version (0.12.0)."
+- [ ] Click **Check for Updates**: the button greys out while checking, then a "No Updates" box says you have the latest version.
+- [ ] With the network unplugged, click **Check for Updates**: a "Update Check Failed" box appears, the app keeps working, and the Updates line says it couldn't check.
+- [ ] Fake an older install: change `VERSION.TXT` in the install folder's `_internal` to `0.11.0` and restart. The **Update Available** dialog opens with the v0.11.0 release notes (or the latest release's) and **Update Now** / **Later**; the status bar corner shows `v0.11.0 · Update available: …` in gold.
+- [ ] Click **Later**: the app keeps running. Clicking the gold status bar text opens the release page in the browser.
+- [ ] Restart, load a profile, edit a label without saving, then click **Update Now**: an "Unsaved Changes" warning appears. **No** keeps the app open with the edit intact.
+- [ ] Click **Update Now** with nothing unsaved: a download progress bar counts MB up to the installer size, then the app closes, the installer runs with only a progress window (no "already installed" question), and SC Profile Editor reopens on its own.
+- [ ] After that update, your settings (theme, SC profiles folder, joystick mapping) and custom labels are unchanged, and the Start Menu shortcut still opens the app.
+- [ ] Click **Update Now** then **Cancel** on the progress bar: the download stops, no installer runs, and the Updates line says the download was cancelled.
+- [ ] Run the Setup.exe by hand over an existing install (not silently): the "already installed" Yes/No/Cancel box still appears as before.

@@ -188,6 +188,10 @@ All export buttons are in the top header. Exports respect your current view (def
 
 All exports use the **"Show Detailed"** setting - uncheck it for simplified exports, check it for complete details.
 
+### Updating SC Profile Editor
+
+SCPE checks GitHub for a new release each time it starts. When one is out, a window shows what's new: click **Update Now** and SCPE downloads the installer, closes, installs the update and reopens by itself. Your settings and custom labels are kept. Save any profile edits first (SCPE warns you if you haven't). Click **Later** to skip it for now; the version in the bottom-right corner stays gold and opens the release page when clicked. You can also check any time from **Config → Updates → Check for Updates**.
+
 ### Checking a Profile for Problems
 
 Click **"Check Profile"** in the top header (enabled once a profile is loaded). SCPE looks for problems the game won't warn you about:
@@ -245,6 +249,7 @@ The application is built around four main tabs:
 - **Device-to-Joystick Mapping:** Configure which physical device maps to which joystick slot
 - **SC Profiles Directory:** Specify location of your Star Citizen profiles folder
 - **Merge Default Bindings:** Optionally populate unmapped actions with SC defaults
+- **Updates:** Shows whether a newer release is out; **Check for Updates** checks GitHub now
 
 #### About Tab
 - Project information and acknowledgements

@@ -70,8 +70,19 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; In-app auto-update: the app runs this installer with
+; /SILENT /NORESTART /SUPPRESSMSGBOXES /AUTOUPDATE=1 (src/utils/app_updater.py)
+; and exits. The entry above is skipped on silent runs, so this one reopens
+; the app once the upgrade finishes. runasoriginaluser keeps it unelevated.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: IsAutoUpdate
 
 [Code]
+function IsAutoUpdate(): Boolean;
+begin
+  { True when the app's in-app updater started this install (/AUTOUPDATE=1). }
+  Result := ExpandConstant('{param:AUTOUPDATE|0}') = '1';
+end;
+
 function GetUninstallString(): String;
 var
   sUnInstPath: String;
@@ -141,13 +152,20 @@ begin
   UninstallString := GetUninstallString();
   if UninstallString <> '' then
   begin
-    // Show custom dialog with three options
-    ButtonPressed := MsgBox('Star Citizen Profile Editor is already installed.' + #13#10 + #13#10 +
+    // The in-app updater exits right after starting Setup. Give it a moment
+    // to release SCProfileEditor.exe before the old version is uninstalled.
+    if IsAutoUpdate() then
+      Sleep(2000);
+
+    // Show custom dialog with three options. SuppressibleMsgBox so a
+    // /SUPPRESSMSGBOXES run (the in-app updater) takes YES (upgrade) instead
+    // of stopping on a box nobody can see.
+    ButtonPressed := SuppressibleMsgBox('Star Citizen Profile Editor is already installed.' + #13#10 + #13#10 +
                             'Choose an option:' + #13#10 +
                             '  - Click YES to uninstall the old version and install this new version' + #13#10 +
                             '  - Click NO to uninstall the old version only (without installing)' + #13#10 +
                             '  - Click CANCEL to exit without making any changes',
-                            mbConfirmation, MB_YESNOCANCEL);
+                            mbConfirmation, MB_YESNOCANCEL, IDYES);
 
     case ButtonPressed of
       IDYES: begin
