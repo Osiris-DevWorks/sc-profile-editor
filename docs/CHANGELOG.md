@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Export All Devices** (#46) — A new **Export All Devices…** button on the Device View tab saves one PDF with a page for every device in the profile that has a template, connected or not. Each page is the filled device diagram (the same one Export Graphic makes), flattened, with a title strip naming the template and its jsN slot and a PDF bookmark, so you can swipe or arrow-key between devices on a tablet or PC. Sticks with a SEM get a page per part; the Omni toggle picks standard or OTA EVO pages. Devices with no template are listed after the export.
 
 ### Fixed
+- **Setup ignored the Star Citizen profiles folder you picked** (#48) — The installer's Star Citizen Profiles Directory page now saves the folder to the app's settings, so the Config tab and Import start there. It used to be written from a procedure Inno Setup never calls. An upgrade offers the folder you already have, and a silent install (the in-app updater) leaves it alone.
 - **VKB NXT FSM.GA not matched to its template** — The FSM-GA template now matches the `FSM.GA` name the device reports and its product ID, so it shows in Device View.
 - **SEM page missing for sticks with a SEM attached** — A "Gladiator EVO L SEM" profile device now lists its VKB SEM template beside the stick template in Device View, not just the stick.
 

@@ -34,3 +34,9 @@ The living tester checklist for the release in progress. Amr runs it on the `bui
 - [ ] After that update, your settings (theme, SC profiles folder, joystick mapping) and custom labels are unchanged, and the Start Menu shortcut still opens the app.
 - [ ] Click **Update Now** then **Cancel** on the progress bar: the download stops, no installer runs, and the Updates line says the download was cancelled.
 - [ ] Run the Setup.exe by hand over an existing install (not silently): the "already installed" Yes/No/Cancel box still appears as before.
+
+### #48: Setup saves the SC profiles folder
+
+- [ ] Uninstall SCPE, then in Config note nothing. Run the 0.12.0 preview Setup and on the **Star Citizen Profiles Directory** page pick a different existing folder (e.g. your Mappings folder on another drive). Finish and start the app: Config → **Star Citizen Profiles Directory** shows that folder.
+- [ ] Run the same Setup again over it: the page now pre-fills with the folder you picked, not the default.
+- [ ] In the app, change the folder in Config and save. Then do an in-app update (or run the Setup with `/SILENT`): afterwards Config still shows the folder you set in the app.
