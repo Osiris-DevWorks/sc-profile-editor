@@ -1313,6 +1313,12 @@ class QtPdfDeviceWidget(QWidget):
                         # not an input: nothing to click.
                         if mapped_value.startswith('[') and mapped_value.endswith(']'):
                             return None
+                        # SC names a combined stick's Z throttle "throttlez" (its X52
+                        # presets do). When the profile binds it that way, the Z box
+                        # must open and edit that binding, not a new js*_z one.
+                        if mapped_value.lower() == 'z' and self._profile_binds(f"js{js_num}_throttlez") \
+                                and not self._profile_binds(f"js{js_num}_z"):
+                            return f"js{js_num}_throttlez"
                         # String: direct identifier (e.g., "hat1_up" -> hat1_up)
                         return f"js{js_num}_{mapped_value}"
 
@@ -1323,6 +1329,14 @@ class QtPdfDeviceWidget(QWidget):
             return pdf_field_name
 
         return None
+
+    def _profile_binds(self, input_code: str) -> bool:
+        """True if any action in the current profile is bound to input_code."""
+        profile = self.current_profile
+        if not profile:
+            return False
+        return any((b.input_code or '').strip() == input_code
+                   for b in profile.get_all_bindings())
 
     def on_field_clicked(self, input_code: str, current_value: str):
         """Handle click on a PDF form field"""

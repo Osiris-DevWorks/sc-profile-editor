@@ -217,6 +217,23 @@ class LogitechDeviceViewTests(unittest.TestCase):
         self.assertNotEqual(texts[0].strip(), "")
         self.assertNotEqual(texts[1].strip(), "")
 
+    def test_x52_throttle_box_edits_the_throttlez_binding(self):
+        # SC's X52 presets bind the throttle as js1_throttlez. The Z box must
+        # show, click and edit that binding, not open an empty js1_z.
+        w, _ = self.entries("logitech_x52.xml")
+        _, (w.current_device, w.current_device_instance, w.current_template_search_name) = \
+            w._profile_device_entries()[0]
+        w.load_device_pdf()
+        mapping = w.pdf_manager.load_field_mapping(w.current_template)
+        self.assertEqual(w.map_pdf_field_to_input_code("axis_throttle", mapping), "js1_throttlez")
+        self.assertTrue(w.current_field_values.get("js1_throttlez"))  # the box has a label
+        self.assertEqual(w.field_to_input_code.get("axis_throttle"), "js1_throttlez")  # click target
+        # A profile that binds plain js1_z keeps using js1_z
+        for b in w.current_profile.get_all_bindings():
+            if b.input_code.strip() == "js1_throttlez":
+                b.input_code = "js1_z"
+        self.assertEqual(w.map_pdf_field_to_input_code("axis_throttle", mapping), "js1_z")
+
     def test_device_side(self):
         from gui.qtpdf_device_widget import device_side
         self.assertEqual(device_side("VKBsim Gladiator EVO R"), (False, True))
