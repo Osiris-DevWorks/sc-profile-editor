@@ -1088,7 +1088,11 @@ class QtPdfDeviceWidget(QWidget):
                 current_vid_pid = self.current_device.vid_pid
             else:
                 current_vid_pid = self._current_device_vid_pid()
-            js_index = self.device_mapper.get_js_index_for_device(device_product_name, vid_pid=current_vid_pid)
+            # Export All Devices pins the slot from the profile entry; the
+            # name lookup keeps one slot per model, so it would pick the
+            # other stick when a profile has two of the same.
+            js_index = getattr(self, '_forced_js_index', None) or \
+                self.device_mapper.get_js_index_for_device(device_product_name, vid_pid=current_vid_pid)
             if not js_index:
                 logger.warning(f"No JS index found for device: {device_product_name}")
                 if hasattr(self.current_device, 'instance'):

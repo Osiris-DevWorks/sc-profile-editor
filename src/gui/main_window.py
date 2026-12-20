@@ -18,6 +18,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Update workers that outlived closeEvent's wait. Holding them here keeps the
+# QThread from being destroyed mid-run (which aborts the process).
+_ORPHANED_UPDATE_WORKERS = []
+
 
 def get_resource_path(relative_path):
     """Get absolute path to resource, works for dev and for PyInstaller"""
@@ -40,7 +44,8 @@ from utils.settings import AppSettings
 from utils.version import get_version
 from utils.window_fit import fit_rect_to_screen
 from utils.app_updater import (AppUpdateCheckWorker, AppUpdateDownloadWorker,
-                               can_self_install, launch_installer)
+                               REQUEST_TIMEOUT_SECONDS, can_self_install,
+                               launch_installer)
 from gui.update_dialog import UpdateDialog
 from utils.device_splitter import get_device_for_input
 from gui.theme import action_button_stylesheet, get_title_color, BRAND_FONT_FAMILY
@@ -920,11 +925,19 @@ class MainWindow(QMainWindow):
         self.settings.set_window_state(self.saveState())
         logger.debug("Saved window state")
 
-        # Don't leave an update thread running while the app tears down
+        # Don't leave an update thread running while the app tears down.
+        # A blocked urlopen/read only notices the interruption when its
+        # socket times out, so wait past REQUEST_TIMEOUT_SECONDS: destroying
+        # a running QThread aborts the process.
         for worker in (self._update_check_worker, self._update_download_worker):
             if worker is not None and worker.isRunning():
                 worker.requestInterruption()
-                worker.wait(3000)
+                self.hide()  # don't show a frozen window while we wait
+                if not worker.wait((REQUEST_TIMEOUT_SECONDS + 2) * 1000):
+                    # Still stuck: unparent it so the window's teardown
+                    # doesn't destroy it mid-run; the process exit ends it.
+                    worker.setParent(None)
+                    _ORPHANED_UPDATE_WORKERS.append(worker)
 
         # Hide and clean up tray icon when closing
         if self.tray_icon:
