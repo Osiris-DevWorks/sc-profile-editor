@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                               QLineEdit, QComboBox, QGroupBox, QCheckBox, QTabWidget,
                               QStyledItemDelegate, QDialog, QTextBrowser, QInputDialog,
                               QListWidget, QListWidgetItem, QSystemTrayIcon, QMenu,
-                              QApplication)
+                              QApplication, QScrollArea, QFrame)
 from PyQt6.QtCore import Qt, QSortFilterProxyModel, QTimer, QUrl, QEvent, pyqtSignal
 from PyQt6.QtGui import QStandardItemModel, QStandardItem, QDesktopServices, QPixmap, QCursor, QIcon, QFont
 from PyQt6.QtGui import QAction
@@ -38,6 +38,7 @@ from parser.label_generator import LabelGenerator
 from models.profile_model import ControlProfile
 from utils.settings import AppSettings
 from utils.version import get_version
+from utils.window_fit import fit_rect_to_screen
 from utils.app_updater import (AppUpdateCheckWorker, AppUpdateDownloadWorker,
                                can_self_install, launch_installer)
 from gui.update_dialog import UpdateDialog
@@ -386,7 +387,15 @@ class MainWindow(QMainWindow):
         # Tab 3: Config (Device Configuration)
         from gui.config_tab import ConfigTab
         self.config_tab = ConfigTab()
-        self.tab_widget.addTab(self.config_tab, "Config")
+        # The Config tab is a tall stack of sections, and its devices table
+        # grows with every connected stick. Unwrapped, its height becomes the
+        # whole window's minimum height (over 1080 px), so the window can't be
+        # resized and its bottom sits off a 1920x1080 screen. Scroll it instead.
+        config_scroll = QScrollArea()
+        config_scroll.setWidgetResizable(True)
+        config_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        config_scroll.setWidget(self.config_tab)
+        self.tab_widget.addTab(config_scroll, "Config")
 
         # Connect config tab device updates to Device View
         if self.pdf_device_widget:
@@ -598,6 +607,46 @@ class MainWindow(QMainWindow):
         if state:
             self.restoreState(state)
             logger.debug("Restored window state")
+
+        # Fit once the window is on screen: only then does the frame
+        # (title bar and borders) have its real size.
+        self._fitted_to_screen = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._fitted_to_screen:
+            self._fitted_to_screen = True
+            QTimer.singleShot(0, self.fit_to_screen)
+
+    def fit_to_screen(self):
+        """Keep the whole window, title bar included, on the screen it opens on.
+
+        A geometry saved on a bigger monitor, or one older builds saved while
+        the window was forced taller than the screen, would otherwise put the
+        bottom of the window (and the resize edge) out of reach.
+        """
+        if self.isMaximized() or self.isFullScreen():
+            return
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        frame = self.frameGeometry()
+        geom = self.geometry()
+        # Frame thickness (title bar + borders) around the client area.
+        extra_w = frame.width() - geom.width()
+        extra_h = frame.height() - geom.height()
+        target = fit_rect_to_screen(
+            (frame.x(), frame.y(), frame.width(), frame.height()),
+            (avail.x(), avail.y(), avail.width(), avail.height()),
+        )
+        if target == (frame.x(), frame.y(), frame.width(), frame.height()):
+            return
+        x, y, w, h = target
+        self.resize(max(w - extra_w, self.minimumSizeHint().width()),
+                    max(h - extra_h, 1))
+        self.move(x, y)
+        logger.debug(f"Fitted window to screen: {target}")
 
     def setup_tray_icon(self):
         """Set up the system tray icon and its context menu"""

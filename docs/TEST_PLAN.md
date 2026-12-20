@@ -43,6 +43,15 @@ The living tester checklist for the release in progress. Amr runs it on the `bui
 - [ ] Run the same Setup again over it: the page now pre-fills with the folder you picked, not the default.
 - [ ] In the app, change the folder in Config and save. Then do an in-app update (or run the Setup with `/SILENT`): afterwards Config still shows the folder you set in the app.
 
+### #50: Window resizes and fits a 1920x1080 screen
+
+- [ ] On a 1920x1080 monitor (or Windows display set to 1920x1080), start the 0.12.0 preview after using an older version: the whole window, including the status bar and the Osiris/Discord/PayPal/Venmo footer, is on screen and the title bar is reachable.
+- [ ] Drag the bottom edge up and the bottom-right corner in: the window resizes instead of moving, and can be made noticeably shorter than the screen.
+- [ ] With the window short, open **Config**: a scrollbar appears and you can scroll to the last section; with all sticks plugged in, the Connected Devices table is complete.
+- [ ] Close the app with the window resized and moved, then reopen it: it opens at the same size and place.
+- [ ] Move the window partly off the right or bottom of the screen, close, reopen: it opens fully on screen.
+- [ ] Maximize, close, reopen: it opens maximized.
+
 ### #43: Button-only and axis-only sticks detected
 
 - [ ] With the VKB FSM-GA and standalone NXT SEM plugged in, **Config → Connected Devices** lists both.
