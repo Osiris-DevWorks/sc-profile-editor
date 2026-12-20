@@ -88,6 +88,8 @@ A **Virtual Joysticks** window opens next to the main window. Open a binding, pr
 
 Copy `product` straight from an `<options type="joystick" Product="…">` line in an SC profile (or give `"vid"`/`"pid"` as hex strings) to mimic your own sticks. The optional `script` replays events each time detection starts; tests use it to run the real detection loop against recorded sequences (`tests/test_joystick_backend.py`, `recorded_session.json`).
 
+**Sticks nobody here owns.** `tests/fixtures/profiles/logitech_x52.xml`, `logitech_x52_pro.xml` and `logitech_x56.xml` are Star Citizen's own presets for those sticks with real Product names and IDs added. Pass one to `--mock-joysticks` (or just load it) to see their Device View templates; `tests/test_logitech_templates.py` checks the same thing in pytest.
+
 **Check Profile without hardware.** In mock mode the virtual sticks are "this PC" for the Check Profile dialog, in panel order. To see a device-numbering mismatch, start with a devices file that lists the sticks in a different order from the profile:
 
 ```bash

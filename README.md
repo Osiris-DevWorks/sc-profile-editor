@@ -285,6 +285,7 @@ The application includes PDF templates for 20+ devices:
 - **VKB:** Gladiator (EVO/SCG variants), Gunfighter (MCG/SCG), Space Sim Module, STECS Throttle, Throttle Quadrants, F16 MFD
 - **VPC:** Alpha Prime grip (left/right, on a MongoosT-50CM3 base)
 - **Thrustmaster:** T.16000M, TWCS Throttle
+- **Logitech/Saitek:** X52, X52 Pro, X56 (stick and throttle)
 
 For devices without templates, you can still use the Controls Table, CSV, PDF, and Word exports.
 

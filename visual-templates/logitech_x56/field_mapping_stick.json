@@ -1,0 +1,34 @@
+{
+  "comment": "Logitech/Saitek X56 stick: PDF field -> SC input. button numbers from the player-made X56 sheet and SC's X56 preset; not yet checked on hardware.",
+  "button_mapping": {
+    "trigger": 1,
+    "btn_a": 2,
+    "btn_b": 3,
+    "c_push": 4,
+    "btn_d": 5,
+    "pinkie": 6,
+    "hat1_up": 7,
+    "hat1_down": 8,
+    "hat1_left": 9,
+    "hat1_right": 10,
+    "hat2_up": 11,
+    "hat2_right": 12,
+    "hat2_down": 13,
+    "hat2_left": 14,
+    "c_left": "[(same axis)]",
+    "c_down": "[(same axis)]"
+  },
+  "hat_mapping": {
+    "pov_up": "hat1_up",
+    "pov_down": "hat1_down",
+    "pov_left": "hat1_left",
+    "pov_right": "hat1_right"
+  },
+  "axis_mapping": {
+    "stick_x": "x",
+    "stick_y": "y",
+    "stick_twist": "rotz",
+    "c_right": "rotx",
+    "c_up": "roty"
+  }
+}

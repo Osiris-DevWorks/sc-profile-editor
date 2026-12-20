@@ -52,6 +52,19 @@ The living tester checklist for the release in progress. Amr runs it on the `bui
 - [ ] Move the window partly off the right or bottom of the screen, close, reopen: it opens fully on screen.
 - [ ] Maximize, close, reopen: it opens maximized.
 
+### #51: Logitech X52, X52 Pro and X56 templates
+
+No one on the team owns these sticks, so most items run in mock mode. Ask a player with the hardware to do the last items on the preview build.
+
+- [ ] Run `python src/main.py --mock-joysticks tests/fixtures/profiles/logitech_x56.xml` (or start the preview build normally and load that file). Device View lists **Logitech/Saitek X56 Stick** and **Logitech/Saitek X56 Throttle**, each page shows its own half of the sheet with the other half faded, and the stick page fills Hat 2 with the strafe actions.
+- [ ] Load `tests/fixtures/profiles/logitech_x52_pro.xml`: Device View lists only **Logitech/Saitek X52 Pro** (not the plain X52 as well). Grey captions read like `i (clutch) · btn 31`, the i box shows decoupled mode, and **Main Axes → Throttle (Z)** shows the forward strafe action.
+- [ ] Load `tests/fixtures/profiles/logitech_x52.xml`: only **Logitech/Saitek X52** is listed; the MFD wheel captions read "X52 Pro only" and those boxes stay empty.
+- [ ] Click a white box (e.g. X52 Fire A): the Remap dialog opens for that button. Click a grey caption box: nothing opens.
+- [ ] Remap an X56 throttle button with **Detect Input** by clicking a button in the Virtual Joysticks window: the new label appears in the matching box.
+- [ ] **Export All Devices…** with the X56 fixture: two pages, `… X56 Stick · js1` and `… X56 Throttle · js2`.
+- [ ] Your own VKB setup still lists the same Device View entries as before (left/right sticks, SEM, FSM-GA).
+- [ ] On real hardware (a player): each stick is matched without renaming anything, and pressing a few buttons with **Detect Input** (trigger, i/clutch, a throttle hat direction, an MFD wheel on the Pro, an X56 TGL and SW switch, the X56 SLD slider) lands in the box with that caption. Report any that land elsewhere.
+
 ### #43: Button-only and axis-only sticks detected
 
 - [ ] With the VKB FSM-GA and standalone NXT SEM plugged in, **Config → Connected Devices** lists both.

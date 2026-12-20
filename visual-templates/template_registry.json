@@ -503,6 +503,93 @@
       "type": "grip",
       "manufacturer": "VKB",
       "notes": "Space Throttle Grip for STECS (Left hand)"
+    },
+    {
+      "id": "logitech_x52_pro",
+      "name": "Logitech/Saitek X52 Pro",
+      "pdf": "logitech_x52/logitech_x52.pdf",
+      "device_match_patterns": [
+        "X52 Pro",
+        "X52 Professional"
+      ],
+      "type": "hotas",
+      "manufacturer": "Logitech",
+      "button_count": 39,
+      "axis_count": 7,
+      "hat_count": 1,
+      "field_mapping": "logitech_x52/field_mapping_pro.json",
+      "notes": "Stick and throttle are one USB device. Template drawn by a community player. Button numbers from SC's X52 Pro preset and FlightGear's X52 Pro config; not yet checked on hardware.",
+      "product_ids": [
+        "076206A3-0000-0000-0000-504944564944"
+      ]
+    },
+    {
+      "id": "logitech_x52",
+      "name": "Logitech/Saitek X52",
+      "pdf": "logitech_x52/logitech_x52.pdf",
+      "device_match_patterns": [
+        "X52 Flight Control",
+        "X52 H.O.T.A.S",
+        "X52 HOTAS"
+      ],
+      "type": "hotas",
+      "manufacturer": "Logitech",
+      "button_count": 34,
+      "axis_count": 7,
+      "hat_count": 1,
+      "field_mapping": "logitech_x52/field_mapping.json",
+      "notes": "Stick and throttle are one USB device. Template drawn by a community player. Button numbers from SC's X52 preset and FlightGear's X52 config; not yet checked on hardware.",
+      "product_ids": [
+        "075C06A3-0000-0000-0000-504944564944",
+        "025506A3-0000-0000-0000-504944564944"
+      ]
+    },
+    {
+      "id": "logitech_x56_stick",
+      "name": "Logitech/Saitek X56 Stick",
+      "pdf": "logitech_x56/logitech_x56_stick.pdf",
+      "device_match_patterns": [
+        "X-56 Rhino Stick",
+        "X56 Rhino Stick",
+        "X56 H.O.T.A.S. Stick",
+        "X56 H.O.T.A.S. Joystick",
+        "X56 HOTAS Stick",
+        "X56 Stick",
+        "X-56 Stick"
+      ],
+      "type": "joystick",
+      "manufacturer": "Logitech",
+      "button_count": 17,
+      "axis_count": 5,
+      "hat_count": 1,
+      "field_mapping": "logitech_x56/field_mapping_stick.json",
+      "notes": "Separate USB device from the throttle. Template drawn by a community player (throttle half faded). Product ID 0738:2221 is the commonly reported one; not yet checked on hardware.",
+      "product_ids": [
+        "22210738-0000-0000-0000-504944564944"
+      ]
+    },
+    {
+      "id": "logitech_x56_throttle",
+      "name": "Logitech/Saitek X56 Throttle",
+      "pdf": "logitech_x56/logitech_x56_throttle.pdf",
+      "device_match_patterns": [
+        "X-56 Rhino Throttle",
+        "X56 Rhino Throttle",
+        "X56 H.O.T.A.S. Throttle",
+        "X56 HOTAS Throttle",
+        "X56 Throttle",
+        "X-56 Throttle"
+      ],
+      "type": "throttle",
+      "manufacturer": "Logitech",
+      "button_count": 36,
+      "axis_count": 8,
+      "hat_count": 0,
+      "field_mapping": "logitech_x56/field_mapping_throttle.json",
+      "notes": "Separate USB device from the stick. Template drawn by a community player (stick half faded). Button numbers from that sheet and SC's X56 preset; not yet checked on hardware.",
+      "product_ids": [
+        "A2210738-0000-0000-0000-504944564944"
+      ]
     }
   ]
 }

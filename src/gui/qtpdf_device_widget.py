@@ -8,6 +8,7 @@ that open dialog popups for editing labels.
 import sys
 import os
 import logging
+import re
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                               QComboBox, QMessageBox, QGraphicsView, QGraphicsScene,
                               QGraphicsPixmapItem, QInputDialog, QPushButton, QSizePolicy, QToolTip, QCheckBox)
@@ -245,6 +246,16 @@ class InteractivePDFGraphicsView(QGraphicsView):
         """End the grace period after tooltip appears"""
         logger.debug("Grace period ended, now responding to mouse movements")
         self.in_grace_period = False
+
+
+def device_side(device_name: str):
+    """(is_left, is_right) from a joystick name: "LEFT"/"RIGHT" or a lone
+    L / R / LH / RH word ("Gladiator EVO R", "EVO OT L SEM"). Whole words
+    only, so names like "X-56 Rhino Stick" or "Logitech ..." have no side."""
+    upper = device_name.upper()
+    is_left = bool(re.search(r'\b(LEFT|L|LH)\b', upper))
+    is_right = bool(re.search(r'\b(RIGHT|R|RH)\b', upper))
+    return is_left, is_right
 
 
 class QtPdfDeviceWidget(QWidget):
@@ -579,8 +590,7 @@ class QtPdfDeviceWidget(QWidget):
 
                 # Determine the side (Left/Right) from the device name
                 device_upper = raw_device_name.upper()
-                is_left = 'LEFT' in device_upper or ' L' in device_upper
-                is_right = 'RIGHT' in device_upper or ' R' in device_upper
+                is_left, is_right = device_side(device_upper)
 
                 if self.show_omni_only and matching_templates:
                     # Filter to show OTA variants of the same side, with fallback to non-OTA if no OTA exists
@@ -662,8 +672,7 @@ class QtPdfDeviceWidget(QWidget):
 
                 # Determine the side (Left/Right) from the device name
                 device_upper = raw_device_name.upper()
-                is_left = 'LEFT' in device_upper or ' L' in device_upper
-                is_right = 'RIGHT' in device_upper or ' R' in device_upper
+                is_left, is_right = device_side(device_upper)
 
                 if self.show_omni_only and matching_templates:
                     # Filter to show OTA variants of the same side, with fallback to non-OTA if no OTA exists
@@ -748,8 +757,7 @@ class QtPdfDeviceWidget(QWidget):
 
             # Determine device side for filtering
             device_upper = device_name.upper()
-            is_left = 'LEFT' in device_upper or ' L' in device_upper
-            is_right = 'RIGHT' in device_upper or ' R' in device_upper
+            is_left, is_right = device_side(device_upper)
 
             for template in self.pdf_manager.templates:
                 # Check each device match pattern
@@ -1301,6 +1309,10 @@ class QtPdfDeviceWidget(QWidget):
                         # Integer: button number (e.g., 20 for standalone, 52 for Gladiator)
                         return f"js{js_num}_button{mapped_value}"
                     elif isinstance(mapped_value, str):
+                        # "[text]" is a fixed caption printed on the template,
+                        # not an input: nothing to click.
+                        if mapped_value.startswith('[') and mapped_value.endswith(']'):
+                            return None
                         # String: direct identifier (e.g., "hat1_up" -> hat1_up)
                         return f"js{js_num}_{mapped_value}"
 
