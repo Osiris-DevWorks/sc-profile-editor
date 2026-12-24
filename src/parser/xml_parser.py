@@ -126,6 +126,9 @@ class ProfileParser:
         header = self.root.find('CustomisationUIHeader')
         if header is not None:
             devices_elem = header.find('devices')
+            if devices_elem is None:
+                # SC's bundled presets spell it <Devices>
+                devices_elem = header.find('Devices')
             if devices_elem is not None:
                 for device_elem in devices_elem:
                     device_type = device_elem.tag  # keyboard, mouse, joystick
@@ -376,6 +379,9 @@ class ProfileParser:
         header = root.find('CustomisationUIHeader')
         if header is not None:
             devices_elem = header.find('devices')
+            if devices_elem is None:
+                # SC's bundled presets spell it <Devices>
+                devices_elem = header.find('Devices')
             if devices_elem is not None:
                 for device_elem in devices_elem:
                     device_type = device_elem.tag

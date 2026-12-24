@@ -1,0 +1,7 @@
+{
+  "_comment": "Logitech/Saitek X56 with the throttle listed first, as a tester's PC reported it (2026-12-23). Run: python src/main.py --mock-joysticks tests/fixtures/mock_devices/logitech_x56_throttle_first.json, then Load Preset Profile > Hotas X56.",
+  "devices": [
+    {"name": "Saitek Pro Flight X-56 Rhino Throttle", "product": "{A2210738-0000-0000-0000-504944564944}", "buttons": 36, "hats": 0, "axes": 8},
+    {"name": "Saitek Pro Flight X-56 Rhino Stick", "product": "{22210738-0000-0000-0000-504944564944}", "buttons": 17, "hats": 1, "axes": 5}
+  ]
+}

@@ -103,8 +103,11 @@ class AddDeviceDialog(QDialog):
         # Group templates by manufacturer
         by_manufacturer = {}
         for template in eligible_templates:
-            # Skip if device is already in profile
-            if template.name in profile_device_names:
+            # Skip if device is already in profile, by template name or by a
+            # profile device (usually the stick's own USB name) it matches
+            patterns = [p.lower() for p in (getattr(template, 'device_match_patterns', None) or [])]
+            if template.name in profile_device_names or any(
+                    p in name.lower() for p in patterns for name in profile_device_names):
                 logger.debug(f"Skipping {template.name} - already in profile")
                 continue
 

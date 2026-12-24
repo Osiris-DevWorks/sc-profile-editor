@@ -402,6 +402,9 @@ class MainWindow(QMainWindow):
         config_scroll.setWidget(self.config_tab)
         self.tab_widget.addTab(config_scroll, "Config")
 
+        # Apply the Config tab's js assignment to the loaded profile
+        self.config_tab.device_mapping_saved.connect(self._on_device_mapping_saved)
+
         # Connect config tab device updates to Device View
         if self.pdf_device_widget:
             self.config_tab.devices_changed.connect(self.pdf_device_widget.set_connected_devices)
@@ -1215,6 +1218,11 @@ class MainWindow(QMainWindow):
         # Update profile info label
         self.profile_info_label.setText(f"Profile: {profile.profile_name}")
 
+        # Name the profile's joystick slots and add connected sticks before
+        # anything reads profile.devices (the disconnected warning, the
+        # table's device column, Device View).
+        self._add_missing_joystick_devices()
+
         # Check if any joystick devices in profile are disconnected
         self._check_and_warn_disconnected_devices(profile)
 
@@ -1257,10 +1265,6 @@ class MainWindow(QMainWindow):
 
         # Apply filters to show the rows (important when loading a new profile)
         self.apply_filters()
-
-        # Ensure joystick devices are in the profile before loading into Device View
-        # This is important for profiles loaded from disk that don't have joystick devices
-        self._add_missing_joystick_devices()
 
         # Load profile into Device View widget with updated device mapper
         if self.pdf_device_widget:
@@ -1419,7 +1423,16 @@ class MainWindow(QMainWindow):
             if match:
                 instance = int(match.group(1))
 
-                # First, try to find the actual connected device with this instance number
+                # The profile's own device for this slot is the truth for jsN
+                # (the connected-device instance is pygame's order, which can
+                # differ from the js numbers the user assigned).
+                if self.current_profile:
+                    for device in self.current_profile.devices:
+                        if (device.device_type == 'joystick' and device.instance == instance
+                                and device.product_name):
+                            return get_device_for_input(device.product_name, input_code)
+
+                # Next, try the connected device with this instance number
                 if hasattr(self, 'config_tab') and self.config_tab and hasattr(self.config_tab, 'current_devices'):
                     for connected_device in self.config_tab.current_devices:
                         if (connected_device.get('type') == 'joystick' and
@@ -1458,10 +1471,14 @@ class MainWindow(QMainWindow):
             if input_code and not input_code.endswith('_'):
                 input_codes.add(input_code)
 
-        # Always include keyboard, mouse, and joystick options
+        # Always include keyboard, mouse, and the profile's joysticks (a blank
+        # profile has no joystick bindings yet, but its sticks should be listed)
         devices.add("Keyboard")
         devices.add("Mouse")
-        # Joysticks will be added dynamically if present in bindings
+        if self.current_profile:
+            for device in self.current_profile.devices:
+                if device.device_type == 'joystick' and device.product_name:
+                    devices.add(self.parse_device_from_input(f"js{device.instance}_button1"))
 
         # Save current selections before clearing
         current_device = self.device_filter.currentText()
@@ -2421,6 +2438,26 @@ class MainWindow(QMainWindow):
         if self.pdf_device_widget and self.pdf_device_widget.current_device:
             self.pdf_device_widget.load_device_pdf()
 
+    def _on_device_mapping_saved(self):
+        """Config tab saved a js assignment: make the loaded profile's slots match it."""
+        if not self.current_profile:
+            return
+        try:
+            from utils.profile_devices import apply_slot_mapping
+            v2 = self.settings.get_device_config_with_vid_pid() if self.settings else {}
+            changes = apply_slot_mapping(self.current_profile, v2, self.config_tab.current_devices)
+            if changes:
+                self.current_profile.mark_modified()
+                logger.info(f"Applied Config tab js mapping to profile: {changes}")
+            # Repaint everything that reads profile.devices, even when only
+            # Add Device changed it (it edits the profile itself)
+            if self.pdf_device_widget:
+                self.pdf_device_widget.load_profile(self.current_profile)
+                self.pdf_device_widget.refresh_device_mapper()
+            self.on_profile_modified()
+        except Exception as e:
+            logger.error(f"Could not apply device mapping to profile: {e}", exc_info=True)
+
     def _add_missing_joystick_devices(self):
         """
         Ensure currently connected joystick devices are in the profile.
@@ -2446,6 +2483,24 @@ class MainWindow(QMainWindow):
             # Load device mapping from settings (user's configured device-to-js mappings)
             device_mapping = self.settings.get_device_config() if self.settings else {}
             logger.info(f"_add_missing_joystick_devices: Loaded device mapping: {device_mapping}")
+
+            # Name joystick slots the profile declares without a device
+            # (presets, blank profiles, layouts saved with no <options>).
+            try:
+                from utils.profile_devices import name_unnamed_joystick_slots
+                v2 = self.settings.get_device_config_with_vid_pid() if self.settings else {}
+                named = name_unnamed_joystick_slots(self.current_profile, v2, connected_devices)
+                if named:
+                    devices_added = True
+                    # Mark modified so Save writes the names into the file
+                    self.current_profile.mark_modified()
+                    if hasattr(self, 'save_profile_btn'):
+                        self.save_profile_btn.setEnabled(True)
+                    self.statusBar().showMessage(
+                        "Joystick slots named from your Config tab: " + ", ".join(named)
+                        + ". Save the profile to keep them.", 8000)
+            except Exception as e:
+                logger.warning(f"_add_missing_joystick_devices: Could not name profile slots: {e}", exc_info=True)
 
             # Log current profile devices
             logger.debug(f"_add_missing_joystick_devices: Profile currently has {len(self.current_profile.devices)} devices:")
@@ -2483,7 +2538,13 @@ class MainWindow(QMainWindow):
                     for d in self.current_profile.devices
                 )
 
-                if already_in_profile:
+                # The same stick may already sit in another slot
+                same_device_in_profile = any(
+                    d.device_type == 'joystick' and d.product_name == device_name
+                    for d in self.current_profile.devices
+                )
+
+                if already_in_profile or same_device_in_profile:
                     logger.debug(f"_add_missing_joystick_devices: Device {device_name} (js{instance}) already in profile")
                 else:
                     # Synthesize the SC-format Product string from VID/PID so

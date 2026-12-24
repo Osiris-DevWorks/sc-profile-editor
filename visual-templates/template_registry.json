@@ -563,7 +563,7 @@
       "axis_count": 5,
       "hat_count": 1,
       "field_mapping": "logitech_x56/field_mapping_stick.json",
-      "notes": "Separate USB device from the throttle. Template drawn by a community player (throttle half faded). Product ID 0738:2221 is the commonly reported one; not yet checked on hardware.",
+      "notes": "Separate USB device from the throttle. Template drawn by a community player (throttle half faded). Product ID 0738:2221 confirmed on a tester's X56 (2026-12-23).",
       "product_ids": [
         "22210738-0000-0000-0000-504944564944"
       ]

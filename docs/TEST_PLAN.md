@@ -65,6 +65,21 @@ No one on the team owns these sticks, so most items run in mock mode. Ask a play
 - [ ] Your own VKB setup still lists the same Device View entries as before (left/right sticks, SEM, FSM-GA).
 - [ ] On real hardware (a player): each stick is matched without renaming anything, and pressing a few buttons with **Detect Input** (trigger, i/clutch, a throttle hat direction, an MFD wheel on the Pro, an X56 TGL and SW switch, the X56 SLD slider) lands in the box with that caption. Report any that land elsewhere.
 
+### #52: X56 tester fixes (sticks saved into the profile, Add Device, js assignment)
+
+Mock mode stands in for the tester's X56: `python src/main.py --mock-joysticks tests/fixtures/mock_devices/logitech_x56_throttle_first.json` (throttle listed first, as on their PC).
+
+- [ ] Config tab: set js1 = X-56 Rhino Stick, js2 = X-56 Rhino Throttle, click **Save Configuration**. Switch to Controls Table and back: both boxes still show the sticks. Restart the app: they still do.
+- [ ] **Load Preset Profile → Hotas X56**. The summary lists `Joystick 1: Saitek Pro Flight X-56 Rhino Stick` and `Joystick 2: … Throttle` (not "Joystick"), no "Profile Devices Not Connected" box appears, and Device View lists the X56 Stick and Throttle with filled boxes.
+- [ ] **Save Profile**, then **Import Profile XML** the saved file: the same two sticks are listed, Device View is filled, and **Check Profile** shows both slots ✓ with no "doesn't say which stick" problem.
+- [ ] Swap js1/js2 in the Config tab and **Save Configuration** with that profile loaded: the success box says the loaded profile now uses these numbers, the summary swaps the names, and Save is enabled.
+- [ ] Load an older saved profile that shows "Joystick 1/2": the summary names the sticks, **Save Profile** is enabled, and saving writes them.
+- [ ] **Add Device to Profile** opens (no import error). Sticks already in the profile aren't offered; adding one to an empty slot shows it in Device View right away.
+- [ ] **New Profile**: the Device filter lists both X56 sticks as well as Keyboard and Mouse.
+- [ ] Config → SC profiles **Browse…**, pick a folder, don't click Save SC Directory. **Import Profile XML** opens in that folder, and after a restart the folder is still shown.
+- [ ] Your own VKB profile still loads with the same device names, Device View entries and Check Profile result as before.
+- [ ] On real hardware (the X56 tester): the steps above on the preview build, without admin rights.
+
 ### #43: Button-only and axis-only sticks detected
 
 - [ ] With the VKB FSM-GA and standalone NXT SEM plugged in, **Config → Connected Devices** lists both.
