@@ -59,11 +59,18 @@ class NameUnnamedSlotsTests(unittest.TestCase):
         self.assertIn("{22210738-0000-0000-0000-504944564944}", _stick(profile, 1).product_id)
         self.assertEqual(_stick(profile, 2).product_name, THROTTLE)
 
-    def test_without_mapping_uses_connected_order(self):
+    def test_without_mapping_detection_order_is_not_a_guess(self):
+        # pygame lists the throttle first; that says nothing about which
+        # stick the preset's js1 bindings were for
         profile = _anon_profile()
-        name_unnamed_joystick_slots(profile, {}, CONNECTED)
-        self.assertEqual(_stick(profile, 1).product_name, THROTTLE)
-        self.assertEqual(_stick(profile, 2).product_name, STICK)
+        self.assertEqual(name_unnamed_joystick_slots(profile, {}, CONNECTED), [])
+        self.assertIsNone(_stick(profile, 1).product_name)
+        self.assertIsNone(_stick(profile, 2).product_name)
+
+    def test_without_mapping_one_slot_one_stick_is_named(self):
+        profile = ControlProfile("p", [Device("keyboard", 1), Device("joystick", 1)], [], [])
+        name_unnamed_joystick_slots(profile, {}, [CONNECTED[2]])
+        self.assertEqual(_stick(profile, 1).product_name, STICK)
 
     def test_named_slots_are_left_alone_and_never_duplicated(self):
         profile = _anon_profile()
@@ -85,7 +92,8 @@ class NameUnnamedSlotsTests(unittest.TestCase):
 class ApplySlotMappingTests(unittest.TestCase):
     def test_swaps_named_slots_to_match_mapping(self):
         profile = _anon_profile()
-        name_unnamed_joystick_slots(profile, {}, CONNECTED)  # js1=throttle, js2=stick
+        name_unnamed_joystick_slots(profile, {"js1": {"name": THROTTLE, "vid_pid": None},
+                                              "js2": {"name": STICK, "vid_pid": None}}, CONNECTED)
         mapping = {"js1": {"name": STICK, "vid_pid": None}, "js2": {"name": THROTTLE, "vid_pid": None}}
         changes = apply_slot_mapping(profile, mapping, CONNECTED)
         self.assertEqual(len(changes), 2)
@@ -136,6 +144,26 @@ class SaveRoundTripTests(unittest.TestCase):
             self.assertEqual(_stick(reloaded, 1).product_name, STICK)
             self.assertEqual(_stick(reloaded, 1).vid_pid, STICK_VP)
             self.assertEqual(_stick(reloaded, 2).vid_pid, THROTTLE_VP)
+
+
+    def test_cleared_slot_loses_its_old_product_on_save(self):
+        profile = ProfileParser(X56_PRESET, use_bundled_defaults=True).parse()
+        both = {"js1": {"name": STICK, "vid_pid": None}, "js2": {"name": THROTTLE, "vid_pid": None}}
+        name_unnamed_joystick_slots(profile, both, CONNECTED)
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "first.xml")
+            self.assertTrue(export_profile(profile, X56_PRESET, first))
+            profile = ProfileParser(first, use_bundled_defaults=True).parse()
+            # Move the stick to js2 only: js1 is cleared
+            apply_slot_mapping(profile, {"js2": {"name": STICK, "vid_pid": None}}, CONNECTED)
+            self.assertIsNone(_stick(profile, 1).product_name)
+            second = os.path.join(tmp, "second.xml")
+            self.assertTrue(export_profile(profile, first, second))
+            reloaded = ProfileParser(second, use_bundled_defaults=True).parse()
+            self.assertIsNone(_stick(reloaded, 1).product_name)
+            self.assertEqual(_stick(reloaded, 2).product_name, STICK)
+            names = [d.product_name for d in reloaded.devices if d.device_type == "joystick"]
+            self.assertEqual(names.count(STICK), 1)
 
 
 class TemplateAndImportTests(unittest.TestCase):

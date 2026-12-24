@@ -136,7 +136,7 @@ class XMLExporter:
         try:
             options_elems = self.root.findall('options')
             for device in profile.devices:
-                if device.device_type != 'joystick' or not device.product_id:
+                if device.device_type != 'joystick':
                     continue
                 match = None
                 for elem in options_elems:
@@ -147,6 +147,14 @@ class XMLExporter:
                     if elem.get('type') == 'joystick' and inst == device.instance:
                         match = elem
                         break
+                if not device.product_id:
+                    # The slot was cleared or now holds a stick with no
+                    # known ID: drop the old stick's Product so it doesn't
+                    # come back in this slot on reload
+                    if match is not None and 'Product' in match.attrib:
+                        del match.attrib['Product']
+                        logger.info(f"Removed stale Product from js{device.instance} <options>")
+                    continue
                 if match is not None:
                     match.set('Product', device.product_id)
                     continue

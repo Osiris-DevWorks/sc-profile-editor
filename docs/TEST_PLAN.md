@@ -74,7 +74,9 @@ Mock mode stands in for the tester's X56: `python src/main.py --mock-joysticks t
 - [ ] **Save Profile**, then **Import Profile XML** the saved file: the same two sticks are listed, Device View is filled, and **Check Profile** shows both slots ✓ with no "doesn't say which stick" problem.
 - [ ] Swap js1/js2 in the Config tab and **Save Configuration** with that profile loaded: the success box says the loaded profile now uses these numbers, the summary swaps the names, and Save is enabled.
 - [ ] Load an older saved profile that shows "Joystick 1/2": the summary names the sticks, **Save Profile** is enabled, and saving writes them.
-- [ ] **Add Device to Profile** opens (no import error). Sticks already in the profile aren't offered; adding one to an empty slot shows it in Device View right away.
+- [ ] **Add Device to Profile** opens (no import error). Sticks already in the profile aren't offered, and the slot list only has empty slots. Adding one to an empty slot shows it in Device View right away.
+- [ ] With no js assignment saved (Config boxes on None, then Save Configuration), load the X56 preset: the summary shows plain "Joystick 1/2" (SCPE doesn't guess from detection order), and Device View lists the connected sticks.
+- [ ] Save an assignment with js3 set to a stick, unplug it (or in mock mode drop it from the devices file) and restart: js3 still shows it, and Save Configuration keeps it.
 - [ ] **New Profile**: the Device filter lists both X56 sticks as well as Keyboard and Mouse.
 - [ ] Config → SC profiles **Browse…**, pick a folder, don't click Save SC Directory. **Import Profile XML** opens in that folder, and after a restart the folder is still shown.
 - [ ] Your own VKB profile still loads with the same device names, Device View entries and Check Profile result as before.

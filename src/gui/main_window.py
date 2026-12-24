@@ -1226,6 +1226,29 @@ class MainWindow(QMainWindow):
         # Check if any joystick devices in profile are disconnected
         self._check_and_warn_disconnected_devices(profile)
 
+        self._update_profile_summary()
+
+        # Populate controls table
+        self.populate_controls_table()
+
+        # Apply filters to show the rows (important when loading a new profile)
+        self.apply_filters()
+
+        # Load profile into Device View widget with updated device mapper
+        if self.pdf_device_widget:
+            self.pdf_device_widget.load_profile(profile)
+            self.pdf_device_widget.refresh_device_mapper()
+            logger.debug("Loaded profile into Device View with updated device mapper")
+
+        # Update Config tab with current profile (for add device feature)
+        if hasattr(self, 'config_tab'):
+            self.config_tab.set_current_profile(profile)
+
+    def _update_profile_summary(self):
+        """Fill the profile summary box from the current profile."""
+        profile = self.current_profile
+        if not profile:
+            return
         # Build summary text
         summary_parts = []
         summary_parts.append(f"Profile Name: {profile.profile_name}")
@@ -1259,22 +1282,6 @@ class MainWindow(QMainWindow):
                 summary_parts.append(f"  ... and {len(profile.categories) - 5} more")
 
         self.profile_summary.setText('\n'.join(summary_parts))
-
-        # Populate controls table
-        self.populate_controls_table()
-
-        # Apply filters to show the rows (important when loading a new profile)
-        self.apply_filters()
-
-        # Load profile into Device View widget with updated device mapper
-        if self.pdf_device_widget:
-            self.pdf_device_widget.load_profile(profile)
-            self.pdf_device_widget.refresh_device_mapper()
-            logger.debug("Loaded profile into Device View with updated device mapper")
-
-        # Update Config tab with current profile (for add device feature)
-        if hasattr(self, 'config_tab'):
-            self.config_tab.set_current_profile(profile)
 
     def populate_controls_table(self):
         """Populate the controls table with bindings"""
@@ -1428,9 +1435,12 @@ class MainWindow(QMainWindow):
                 # differ from the js numbers the user assigned).
                 if self.current_profile:
                     for device in self.current_profile.devices:
-                        if (device.device_type == 'joystick' and device.instance == instance
-                                and device.product_name):
-                            return get_device_for_input(device.product_name, input_code)
+                        if device.device_type == 'joystick' and device.instance == instance:
+                            if device.product_name:
+                                return get_device_for_input(device.product_name, input_code)
+                            # Declared but unnamed: don't guess from detection
+                            # order, which could repeat another jsN's stick
+                            return f"Joystick {instance}"
 
                 # Next, try the connected device with this instance number
                 if hasattr(self, 'config_tab') and self.config_tab and hasattr(self.config_tab, 'current_devices'):
@@ -2451,6 +2461,7 @@ class MainWindow(QMainWindow):
                 logger.info(f"Applied Config tab js mapping to profile: {changes}")
             # Repaint everything that reads profile.devices, even when only
             # Add Device changed it (it edits the profile itself)
+            self._update_profile_summary()
             if self.pdf_device_widget:
                 self.pdf_device_widget.load_profile(self.current_profile)
                 self.pdf_device_widget.refresh_device_mapper()

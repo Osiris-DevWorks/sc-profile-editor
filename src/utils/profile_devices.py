@@ -89,31 +89,34 @@ def name_unnamed_joystick_slots(profile: ControlProfile,
     """
     Give every joystick slot that has no device name the device that belongs there.
 
-    Each unnamed jsN takes the Config tab's jsN device; with no mapping for that
-    slot it takes the connected stick whose instance is N (the order the Config
-    tab's auto-assign uses). A device already named in another slot is never
-    copied into a second one. Named slots are left alone.
+    Each unnamed jsN takes the Config tab's jsN device. With no mapping for the
+    slot, it is named only when there is no doubt: the profile has one joystick
+    slot and one stick is connected. Detection order (pygame's) says nothing
+    about which stick a preset meant for js1, so it is never used to guess.
+    A device already named in another slot is never copied into a second one.
+    Named slots are left alone.
 
     Returns a description of each slot that was filled, e.g. "js1 = X-56 Stick".
     """
     if profile is None:
         return []
     wanted = _wanted_slots(mapping, connected)
-    by_instance = {d.get('instance'): d for d in (connected or [])
-                   if d.get('type') == 'joystick' and d.get('name')}
+    connected_sticks = [d for d in (connected or [])
+                        if d.get('type') == 'joystick' and d.get('name')]
+    only_stick = connected_sticks[0] if (len(connected_sticks) == 1
+                                         and len(_joysticks(profile)) == 1) else None
 
     filled = []
     for device in sorted(_joysticks(profile), key=lambda d: d.instance):
         if device.product_name:
             continue
         target = wanted.get(device.instance)
-        if target is None and device.instance in by_instance:
-            stick = by_instance[device.instance]
+        if target is None and only_stick is not None:
             # Skip a stick the mapping has pinned to some other slot.
-            if any(w['name'] == stick['name'] for w in wanted.values()):
+            if any(w['name'] == only_stick['name'] for w in wanted.values()):
                 continue
-            target = {'name': stick['name'],
-                      'vid_pid': tuple(stick['vid_pid']) if stick.get('vid_pid') else None}
+            target = {'name': only_stick['name'],
+                      'vid_pid': tuple(only_stick['vid_pid']) if only_stick.get('vid_pid') else None}
         if target is None or _already_named(profile, target['name'], skip=device):
             continue
         _set_identity(device, target['name'], target['vid_pid'])

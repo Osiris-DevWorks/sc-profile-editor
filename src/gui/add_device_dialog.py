@@ -57,7 +57,12 @@ class AddDeviceDialog(QDialog):
         slot_layout.addWidget(slot_label)
 
         self.slot_combo = QComboBox()
-        self.slot_combo.addItems(["-- Select --", "js1", "js2", "js3"])
+        # Offer only slots that don't already hold a named stick: adding to
+        # one would silently move that stick's bindings to the new device
+        taken = {f"js{d.instance}" for d in (self.current_profile.devices if self.current_profile else [])
+                 if d.device_type == 'joystick' and d.product_name}
+        self.slot_combo.addItem("-- Select --")
+        self.slot_combo.addItems([js for js in ("js1", "js2", "js3") if js not in taken])
         slot_layout.addWidget(self.slot_combo)
         slot_layout.addStretch()
 

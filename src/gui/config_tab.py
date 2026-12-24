@@ -429,12 +429,23 @@ class ConfigTab(QWidget):
 
             self.refresh_devices()
 
-            connected_names = {d.get('name') for d in self.current_devices if d.get('type') == 'joystick'}
-            saved = {k: v for k, v in (self.device_mapping or {}).items() if v in connected_names}
-            if saved:
-                # Keep the assignment the user saved (js1 = stick, js2 = throttle...)
-                logger.info(f"Restoring saved device mapping: {saved}")
-                self.device_mapping = saved
+            connected = [d.get('name') for d in self.current_devices
+                         if d.get('type') == 'joystick' and d.get('name')]
+            saved = {k: v for k, v in (self.device_mapping or {}).items() if v}
+            if any(v in connected for v in saved.values()):
+                # Keep the whole saved assignment, unplugged sticks included,
+                # so the next Save doesn't drop their pins
+                self.device_mapping = dict(saved)
+                # Newly plugged sticks go to the empty slots, in order
+                for name in connected:
+                    if name in self.device_mapping.values():
+                        continue
+                    free = next((js for js in self.mapping_combos
+                                 if not self.device_mapping.get(js)), None)
+                    if free is None:
+                        break
+                    self.device_mapping[free] = name
+                logger.info(f"Restoring saved device mapping: {self.device_mapping}")
                 self._rebuild_mapping_combos()
             else:
                 # Nothing saved for these sticks: auto-populate from detection order
@@ -640,16 +651,36 @@ class ConfigTab(QWidget):
             # Use the connected stick's own name when one matches the
             # template, so the js mapping, Device View and Check Profile
             # all agree on it; else the template's name.
+            # Never pick a stick that already has another slot
+            in_use = {d.product_name for d in self._current_profile.devices
+                      if d.device_type == 'joystick' and d.product_name and d.instance != slot_number}
+            in_use |= {name for js, name in self.device_mapping.items() if name and js != slot_str}
+
+            device = next((d for d in self._current_profile.devices
+                           if d.device_type == 'joystick' and d.instance == slot_number), None)
+            if device is not None and device.product_name:
+                QMessageBox.warning(
+                    self, "Slot In Use",
+                    f"{slot_str} already holds '{device.product_name}'. Pick an empty slot, "
+                    f"or change the assignment above and click Save Configuration.")
+                return
+
             device_name = template.name
             vid_pid = None
-            for dev in self.current_devices:
-                if dev.get('type') != 'joystick' or not dev.get('name'):
-                    continue
-                if any(p.lower() in dev['name'].lower()
-                       for p in (getattr(template, 'device_match_patterns', None) or [])):
-                    device_name = dev['name']
-                    vid_pid = tuple(dev['vid_pid']) if dev.get('vid_pid') else None
-                    break
+            patterns = [p.lower() for p in (getattr(template, 'device_match_patterns', None) or [])]
+            matches = [dev for dev in self.current_devices
+                       if dev.get('type') == 'joystick' and dev.get('name')
+                       and any(p in dev['name'].lower() for p in patterns)]
+            free = [dev for dev in matches if dev['name'] not in in_use]
+            if matches and not free:
+                QMessageBox.warning(
+                    self, "Already Assigned",
+                    f"'{matches[0]['name']}' already has a slot. Change the assignment "
+                    f"above and click Save Configuration to move it.")
+                return
+            if free:
+                device_name = free[0]['name']
+                vid_pid = tuple(free[0]['vid_pid']) if free[0].get('vid_pid') else None
             product_id, template_vid_pid = template_product_string(device_name, template.product_ids)
             if vid_pid:
                 from utils.profile_devices import make_product_string
@@ -659,8 +690,6 @@ class ConfigTab(QWidget):
 
             # Fill the profile's existing slot (a preset's anonymous
             # "Joystick N") rather than declaring the slot twice
-            device = next((d for d in self._current_profile.devices
-                           if d.device_type == 'joystick' and d.instance == slot_number), None)
             if device is None:
                 device = Device(device_type="joystick", instance=slot_number)
                 self._current_profile.devices.append(device)
@@ -683,13 +712,15 @@ class ConfigTab(QWidget):
             self.devices_changed.emit(self.current_devices)
 
             logger.info(f"Added device '{device_name}' to slot '{slot_str}'")
-            QMessageBox.information(
-                self,
-                "Device Added",
-                f"'{device_name}' has been added to slot '{slot_str}'.\n\n"
-                f"The device now appears in Device View and Controls Table.\n"
-                f"You can now map buttons to this device."
-            )
+            message = (f"'{device_name}' has been added to slot '{slot_str}'.\n\n"
+                       f"The device now appears in Device View and Controls Table.\n"
+                       f"You can now map buttons to this device.")
+            if not product_id:
+                # No VID/PID, so the file can't name the stick
+                message += ("\n\nThis stick isn't connected and its product ID isn't known, "
+                            "so the saved profile can't record which stick this slot is. "
+                            "Plug it in and add it again to keep it in the file.")
+            QMessageBox.information(self, "Device Added", message)
 
         except Exception as e:
             logger.error(f"Error adding device to profile: {e}", exc_info=True)
@@ -703,6 +734,12 @@ class ConfigTab(QWidget):
             for device in self.current_devices:
                 if device.get('type') == 'joystick':
                     connected_device_names.append(device.get('name', f"Joystick {device.get('instance', 0)}"))
+
+            # Keep saved-but-unplugged sticks selectable, so a Save doesn't
+            # silently drop their slot
+            for name in (self.device_mapping or {}).values():
+                if name and name not in connected_device_names:
+                    connected_device_names.append(name)
 
             # Add devices from the profile's device list
             if self._current_profile:
