@@ -166,6 +166,22 @@ class SaveRoundTripTests(unittest.TestCase):
             self.assertEqual(names.count(STICK), 1)
 
 
+    def test_slot_naming_same_stick_without_id_keeps_its_product(self):
+        profile = ProfileParser(X56_PRESET, use_bundled_defaults=True).parse()
+        name_unnamed_joystick_slots(profile, {"js1": {"name": STICK, "vid_pid": None}}, CONNECTED)
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "first.xml")
+            self.assertTrue(export_profile(profile, X56_PRESET, first))
+            profile = ProfileParser(first, use_bundled_defaults=True).parse()
+            # Same stick, but its ID is no longer known (e.g. unplugged, old pin)
+            _stick(profile, 1).product_id = None
+            _stick(profile, 1).vid_pid = None
+            second = os.path.join(tmp, "second.xml")
+            self.assertTrue(export_profile(profile, first, second))
+            reloaded = ProfileParser(second, use_bundled_defaults=True).parse()
+            self.assertEqual(_stick(reloaded, 1).vid_pid, STICK_VP)
+
+
 class TemplateAndImportTests(unittest.TestCase):
     def test_template_product_ids_become_sc_product_strings(self):
         product, vid_pid = template_product_string("Logitech/Saitek X56 Stick",

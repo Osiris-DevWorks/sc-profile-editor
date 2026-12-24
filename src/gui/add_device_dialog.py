@@ -61,6 +61,8 @@ class AddDeviceDialog(QDialog):
         # one would silently move that stick's bindings to the new device
         taken = {f"js{d.instance}" for d in (self.current_profile.devices if self.current_profile else [])
                  if d.device_type == 'joystick' and d.product_name}
+        # ...nor slots the Config tab has assigned to a stick
+        taken |= {js for js, name in (self.current_device_mapping or {}).items() if name}
         self.slot_combo.addItem("-- Select --")
         self.slot_combo.addItems([js for js in ("js1", "js2", "js3") if js not in taken])
         slot_layout.addWidget(self.slot_combo)

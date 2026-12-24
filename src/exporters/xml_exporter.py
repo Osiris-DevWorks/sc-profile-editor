@@ -148,9 +148,14 @@ class XMLExporter:
                         match = elem
                         break
                 if not device.product_id:
-                    # The slot was cleared or now holds a stick with no
-                    # known ID: drop the old stick's Product so it doesn't
-                    # come back in this slot on reload
+                    # The slot was cleared, or now holds a different stick
+                    # whose ID isn't known: drop the old stick's Product so
+                    # it doesn't come back in this slot on reload. A slot
+                    # still naming the same stick keeps its line.
+                    old = match.get('Product', '') if match is not None else ''
+                    old_name = old.split('{')[0].strip()
+                    if old and device.product_name and old_name == device.product_name.strip():
+                        continue
                     if match is not None and 'Product' in match.attrib:
                         del match.attrib['Product']
                         logger.info(f"Removed stale Product from js{device.instance} <options>")

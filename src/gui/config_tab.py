@@ -432,7 +432,7 @@ class ConfigTab(QWidget):
             connected = [d.get('name') for d in self.current_devices
                          if d.get('type') == 'joystick' and d.get('name')]
             saved = {k: v for k, v in (self.device_mapping or {}).items() if v}
-            if any(v in connected for v in saved.values()):
+            if saved:
                 # Keep the whole saved assignment, unplugged sticks included,
                 # so the next Save doesn't drop their pins
                 self.device_mapping = dict(saved)
@@ -501,20 +501,10 @@ class ConfigTab(QWidget):
 
         # If user has saved a config, preserve it but clean up disconnected devices
         if self.device_mapping and any(self.device_mapping.values()):
-            # User has saved a custom mapping, preserve it
+            # User has saved a custom mapping, preserve it. Sticks that are
+            # unplugged right now keep their slot: a pin is only removed by
+            # setting the slot to None and saving.
             logger.info("Preserving saved device mapping after refresh")
-
-            # First, clean up mapping to remove disconnected devices
-            updated_mapping = {}
-            for js_label, device_name in self.device_mapping.items():
-                if device_name in connected_device_names:
-                    updated_mapping[js_label] = device_name
-                else:
-                    logger.info(f"Removing disconnected device {device_name} from {js_label}")
-
-            if updated_mapping != self.device_mapping:
-                self.device_mapping = updated_mapping
-                self.settings.set_device_config(updated_mapping, self.current_devices)
 
             # Now restore the (cleaned up) mapping to combos
             for js_label, combo in self.mapping_combos.items():
@@ -652,9 +642,20 @@ class ConfigTab(QWidget):
             # template, so the js mapping, Device View and Check Profile
             # all agree on it; else the template's name.
             # Never pick a stick that already has another slot
-            in_use = {d.product_name for d in self._current_profile.devices
-                      if d.device_type == 'joystick' and d.product_name and d.instance != slot_number}
-            in_use |= {name for js, name in self.device_mapping.items() if name and js != slot_str}
+            # Count slots per name, so a second identical stick (two of the
+            # same model) can still be added while one is unassigned
+            from collections import Counter
+            slots_by_name = {}
+            for d in self._current_profile.devices:
+                if d.device_type == 'joystick' and d.product_name and d.instance != slot_number:
+                    slots_by_name.setdefault(d.product_name, set()).add(f"js{d.instance}")
+            for js, name in self.device_mapping.items():
+                if name and js != slot_str:
+                    slots_by_name.setdefault(name, set()).add(js)
+            connected_count = Counter(dev.get('name') for dev in self.current_devices
+                                      if dev.get('type') == 'joystick')
+            in_use = {name for name, slots in slots_by_name.items()
+                      if len(slots) >= max(connected_count.get(name, 0), 1)}
 
             device = next((d for d in self._current_profile.devices
                            if d.device_type == 'joystick' and d.instance == slot_number), None)

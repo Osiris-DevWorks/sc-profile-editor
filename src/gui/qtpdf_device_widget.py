@@ -978,6 +978,8 @@ class QtPdfDeviceWidget(QWidget):
                     self.current_device or "",
                     vid_pid=self._current_device_vid_pid(),
                 )
+            if js_index is None and isinstance(self.current_device, str):
+                js_index = self._js_index_from_config(self.current_device)
 
             if js_index is None:
                 logger.warning(f"No JS index found for device: {self.current_device}")
@@ -1058,6 +1060,32 @@ class QtPdfDeviceWidget(QWidget):
             logger.error(f"Error in get_field_values_for_device: {e}", exc_info=True)
             return field_values
 
+    def _js_index_from_config(self, device_name: str):
+        """
+        The Config tab's slot for a stick, used only for profile slots that
+        don't name a stick (a preset's "Joystick N"), so Device View still
+        shows their bindings. Set by MainWindow via slot_hint_provider.
+        """
+        provider = getattr(self, 'slot_hint_provider', None)
+        if not provider or not device_name or not self.current_profile:
+            return None
+        try:
+            mapping = provider() or {}
+        except Exception:
+            return None
+        for js_label, name in mapping.items():
+            if not name or name.strip() != device_name.strip():
+                continue
+            try:
+                instance = int(str(js_label).replace('js', ''))
+            except ValueError:
+                continue
+            slot = next((d for d in self.current_profile.devices
+                         if d.device_type == 'joystick' and d.instance == instance), None)
+            if slot is not None and not slot.product_name:
+                return f"js{instance}"
+        return None
+
     def get_device_bindings(self) -> list:
         """Get all bindings for the current device"""
         if not self.current_device or not self.current_profile:
@@ -1101,6 +1129,8 @@ class QtPdfDeviceWidget(QWidget):
             # other stick when a profile has two of the same.
             js_index = getattr(self, '_forced_js_index', None) or \
                 self.device_mapper.get_js_index_for_device(device_product_name, vid_pid=current_vid_pid)
+            if not js_index:
+                js_index = self._js_index_from_config(device_product_name)
             if not js_index:
                 logger.warning(f"No JS index found for device: {device_product_name}")
                 if hasattr(self.current_device, 'instance'):

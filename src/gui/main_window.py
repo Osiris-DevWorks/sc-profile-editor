@@ -404,6 +404,10 @@ class MainWindow(QMainWindow):
 
         # Apply the Config tab's js assignment to the loaded profile
         self.config_tab.device_mapping_saved.connect(self._on_device_mapping_saved)
+        # Device View uses the Config tab's on-screen assignment for profile
+        # slots that don't name a stick
+        if self.pdf_device_widget:
+            self.pdf_device_widget.slot_hint_provider = lambda: self.config_tab.device_mapping
 
         # Connect config tab device updates to Device View
         if self.pdf_device_widget:
@@ -2710,6 +2714,10 @@ class MainWindow(QMainWindow):
 
             disconnected = []
             for profile_device in profile_joysticks:
+                if not profile_device.product_name and not profile_device.vid_pid:
+                    # The profile doesn't say which stick this slot is, so it
+                    # can't be "not connected"
+                    continue
                 device_name = profile_device.product_name or f"Joystick {profile_device.instance}"
                 is_connected = self._is_profile_joystick_connected(
                     profile_device, connected_joysticks, device_mapping
