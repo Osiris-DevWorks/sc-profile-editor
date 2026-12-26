@@ -59,6 +59,9 @@ class XMLExporter:
             # Update devices in CustomisationUIHeader
             self.update_devices(profile)
 
+            # Record each joystick's Product in its <options> line
+            self.update_device_options(profile)
+
             # Update all rebind elements with modified bindings
             self.update_bindings(profile)
 
@@ -85,6 +88,9 @@ class XMLExporter:
 
             # Find existing devices element
             devices_elem = header.find('devices')
+            if devices_elem is None:
+                # SC's bundled presets spell it <Devices>
+                devices_elem = header.find('Devices')
             if devices_elem is None:
                 # Create devices element if it doesn't exist
                 devices_elem = ET.Element('devices')
@@ -116,6 +122,64 @@ class XMLExporter:
         except Exception as e:
             logger.warning(f"Error updating devices in CustomisationUIHeader: {e}")
             # Continue export anyway - device update is not critical
+
+    def update_device_options(self, profile: ControlProfile):
+        """
+        Write each joystick's Product string to its top-level <options> line.
+
+        SC (and our parser) read a stick's identity only from
+        <options type="joystick" instance="N" Product="Name {GUID}">. A
+        profile that started as a preset or blank has no such line, so
+        without this the device chosen in the app is lost on save and the
+        profile reloads as an anonymous "Joystick N".
+        """
+        try:
+            options_elems = self.root.findall('options')
+            for device in profile.devices:
+                if device.device_type != 'joystick':
+                    continue
+                match = None
+                for elem in options_elems:
+                    try:
+                        inst = int(elem.get('instance', 1))
+                    except ValueError:
+                        continue
+                    if elem.get('type') == 'joystick' and inst == device.instance:
+                        match = elem
+                        break
+                if not device.product_id:
+                    # The slot was cleared, or now holds a different stick
+                    # whose ID isn't known: drop the old stick's Product so
+                    # it doesn't come back in this slot on reload. A slot
+                    # still naming the same stick keeps its line.
+                    old = match.get('Product', '') if match is not None else ''
+                    old_name = old.split('{')[0].strip()
+                    if old and device.product_name and old_name == device.product_name.strip():
+                        continue
+                    if match is not None and 'Product' in match.attrib:
+                        del match.attrib['Product']
+                        logger.info(f"Removed stale Product from js{device.instance} <options>")
+                    continue
+                if match is not None:
+                    match.set('Product', device.product_id)
+                    continue
+
+                new_elem = ET.Element('options')
+                new_elem.set('type', 'joystick')
+                new_elem.set('instance', str(device.instance))
+                new_elem.set('Product', device.product_id)
+                # Keep the options block together: after the last <options>,
+                # else right after the header.
+                children = list(self.root)
+                insert_at = 0
+                for i, child in enumerate(children):
+                    if child.tag in ('options', 'CustomisationUIHeader'):
+                        insert_at = i + 1
+                self.root.insert(insert_at, new_elem)
+                options_elems.append(new_elem)
+                logger.info(f"Added <options> line for js{device.instance}: {device.product_id}")
+        except Exception as e:
+            logger.warning(f"Error updating device options: {e}")
 
     def update_bindings(self, profile: ControlProfile):
         """Update all rebind elements in the XML tree"""

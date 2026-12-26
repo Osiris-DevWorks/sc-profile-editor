@@ -8,6 +8,7 @@ that open dialog popups for editing labels.
 import sys
 import os
 import logging
+import re
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                               QComboBox, QMessageBox, QGraphicsView, QGraphicsScene,
                               QGraphicsPixmapItem, QInputDialog, QPushButton, QSizePolicy, QToolTip, QCheckBox)
@@ -247,6 +248,16 @@ class InteractivePDFGraphicsView(QGraphicsView):
         self.in_grace_period = False
 
 
+def device_side(device_name: str):
+    """(is_left, is_right) from a joystick name: "LEFT"/"RIGHT" or a lone
+    L / R / LH / RH word ("Gladiator EVO R", "EVO OT L SEM"). Whole words
+    only, so names like "X-56 Rhino Stick" or "Logitech ..." have no side."""
+    upper = device_name.upper()
+    is_left = bool(re.search(r'\b(LEFT|L|LH)\b', upper))
+    is_right = bool(re.search(r'\b(RIGHT|R|RH)\b', upper))
+    return is_left, is_right
+
+
 class QtPdfDeviceWidget(QWidget):
     """Widget for displaying device PDFs with interactive clickable form fields"""
 
@@ -328,6 +339,16 @@ class QtPdfDeviceWidget(QWidget):
         zoom_layout.addWidget(fit_btn)
 
         zoom_layout.addStretch()
+
+        # One PDF, one page per profile device, for swiping on a tablet
+        self.export_all_btn = QPushButton("Export All Devices…")
+        self.export_all_btn.setToolTip(
+            "Save one PDF with a page for every device in the profile that has a template"
+        )
+        self.export_all_btn.clicked.connect(self.export_all_devices)
+        self.export_all_btn.setEnabled(False)
+        zoom_layout.addWidget(self.export_all_btn)
+
         layout.addLayout(zoom_layout)
 
         # Graphics view (interactive)
@@ -473,6 +494,7 @@ class QtPdfDeviceWidget(QWidget):
         """Load a profile and populate device list"""
         self.current_profile = profile
         self.device_combo.clear()
+        self.export_all_btn.setEnabled(bool(profile))
 
         if not profile:
             return
@@ -522,6 +544,30 @@ class QtPdfDeviceWidget(QWidget):
             self.omni_checkbox.blockSignals(False)
             self.show_omni_only = False
 
+        for display_text, item_data in self._build_device_entries(joystick_devices):
+            self.device_combo.addItem(display_text, item_data)
+
+        if self.device_combo.count() == 0:
+            self.status_label.setText("No devices found")
+            self.device_combo.addItem("No devices available", None)
+        else:
+            count = len(joystick_devices)
+            if self.show_disconnected_devices:
+                self.status_label.setText(f"Showing {count} device(s) from profile (offline)")
+            else:
+                self.status_label.setText(f"Found {count} connected device(s)")
+
+    def _build_device_entries(self, joystick_devices: list) -> list:
+        """Turn joystick device dicts into Device View entries.
+
+        Returns a list of (display_text, (device_name, device_instance,
+        template_name)) in dropdown order. Split sticks (VKB + SEM) yield one
+        entry per part; the Omni toggle filters EVO variants. Shared by the
+        device dropdown and Export All Devices.
+        """
+        from utils.device_splitter import is_vkb_with_sem, get_base_stick_name
+
+        entries = []
         for device_dict in joystick_devices:
             # Extract device info from connected_devices dict
             device_name = device_dict.get('name', f"Joystick {device_dict.get('instance', 0)}")
@@ -544,8 +590,7 @@ class QtPdfDeviceWidget(QWidget):
 
                 # Determine the side (Left/Right) from the device name
                 device_upper = raw_device_name.upper()
-                is_left = 'LEFT' in device_upper or ' L' in device_upper
-                is_right = 'RIGHT' in device_upper or ' R' in device_upper
+                is_left, is_right = device_side(device_upper)
 
                 if self.show_omni_only and matching_templates:
                     # Filter to show OTA variants of the same side, with fallback to non-OTA if no OTA exists
@@ -588,20 +633,29 @@ class QtPdfDeviceWidget(QWidget):
                     for template in matching_templates:
                         # Store tuple: (device_name, device_instance, template.name)
                         display_text = template.name + connection_status
-                        self.device_combo.addItem(display_text, (device_name, device_instance, template.name))
+                        entries.append((display_text, (device_name, device_instance, template.name)))
 
                 # 2. Add SEM module entry - find correct variant based on device type
                 # For NXT+SEM, find the standalone variant; for Gladiator+SEM, find the regular one
                 sem_templates = self.find_all_matching_templates(raw_device_name, product_id) if is_vkb_with_sem(raw_device_name) else []
                 # Filter to only SEM templates
                 sem_templates = [t for t in sem_templates if 'SEM' in t.name.upper() and t.id.startswith('vkb_sem')]
+                if not sem_templates:
+                    # A stick with a SEM attached (e.g. "Gladiator EVO L SEM")
+                    # matches only the stick template, by product ID and by
+                    # its side, so fall back to the SEM template by type.
+                    import re
+                    name_upper = raw_device_name.upper()
+                    if 'NXT' in name_upper:
+                        sem_id = 'vkb_sem_standalone'
+                    elif re.search(r'SEM[- ]?V\b', name_upper):
+                        sem_id = 'vkb_sem_v'
+                    else:
+                        sem_id = 'vkb_sem'
+                    sem_templates = [t for t in self.pdf_manager.templates if t.id == sem_id]
 
                 # Deduplicate: only add SEM templates if not already in combo
-                added_template_names = set()
-                for i in range(self.device_combo.count()):
-                    item_data = self.device_combo.itemData(i)
-                    if item_data and len(item_data) == 3:
-                        added_template_names.add(item_data[2])
+                added_template_names = {data[2] for _, data in entries}
 
                 if sem_templates:
                     for sem_template in sem_templates:
@@ -610,7 +664,7 @@ class QtPdfDeviceWidget(QWidget):
                             continue
                         # Store tuple: (device_name, device_instance, template.name)
                         display_text = sem_template.name + connection_status
-                        self.device_combo.addItem(display_text, (device_name, device_instance, sem_template.name))
+                        entries.append((display_text, (device_name, device_instance, sem_template.name)))
                         added_template_names.add(sem_template.name)
             else:
                 # Regular device (no SEM) - show ALL matching templates
@@ -618,8 +672,7 @@ class QtPdfDeviceWidget(QWidget):
 
                 # Determine the side (Left/Right) from the device name
                 device_upper = raw_device_name.upper()
-                is_left = 'LEFT' in device_upper or ' L' in device_upper
-                is_right = 'RIGHT' in device_upper or ' R' in device_upper
+                is_left, is_right = device_side(device_upper)
 
                 if self.show_omni_only and matching_templates:
                     # Filter to show OTA variants of the same side, with fallback to non-OTA if no OTA exists
@@ -662,17 +715,9 @@ class QtPdfDeviceWidget(QWidget):
                     for template in matching_templates:
                         # Store tuple: (device_name, device_instance, template.name)
                         display_text = template.name + connection_status
-                        self.device_combo.addItem(display_text, (device_name, device_instance, template.name))
+                        entries.append((display_text, (device_name, device_instance, template.name)))
 
-        if self.device_combo.count() == 0:
-            self.status_label.setText("No devices found")
-            self.device_combo.addItem("No devices available", None)
-        else:
-            count = len(joystick_devices)
-            if self.show_disconnected_devices:
-                self.status_label.setText(f"Showing {count} device(s) from profile (offline)")
-            else:
-                self.status_label.setText(f"Found {count} connected device(s)")
+        return entries
 
     def find_all_matching_templates(self, device_name: str, product_id: str = None) -> list:
         """
@@ -712,8 +757,7 @@ class QtPdfDeviceWidget(QWidget):
 
             # Determine device side for filtering
             device_upper = device_name.upper()
-            is_left = 'LEFT' in device_upper or ' L' in device_upper
-            is_right = 'RIGHT' in device_upper or ' R' in device_upper
+            is_left, is_right = device_side(device_upper)
 
             for template in self.pdf_manager.templates:
                 # Check each device match pattern
@@ -927,10 +971,15 @@ class QtPdfDeviceWidget(QWidget):
             # Get joystick index for this device. VID/PID-first match — falls
             # back to name match when the profile or connected device lacks
             # a parseable DirectInput product GUID.
-            js_index = self.device_mapper.get_js_index_for_device(
-                self.current_device or "",
-                vid_pid=self._current_device_vid_pid(),
-            )
+            # Export All Devices pins the slot from the profile entry, so two
+            # sticks of the same model each get their own bindings.
+            js_index = getattr(self, '_forced_js_index', None) or \
+                self.device_mapper.get_js_index_for_device(
+                    self.current_device or "",
+                    vid_pid=self._current_device_vid_pid(),
+                )
+            if js_index is None and isinstance(self.current_device, str):
+                js_index = self._js_index_from_config(self.current_device)
 
             if js_index is None:
                 logger.warning(f"No JS index found for device: {self.current_device}")
@@ -1011,6 +1060,32 @@ class QtPdfDeviceWidget(QWidget):
             logger.error(f"Error in get_field_values_for_device: {e}", exc_info=True)
             return field_values
 
+    def _js_index_from_config(self, device_name: str):
+        """
+        The Config tab's slot for a stick, used only for profile slots that
+        don't name a stick (a preset's "Joystick N"), so Device View still
+        shows their bindings. Set by MainWindow via slot_hint_provider.
+        """
+        provider = getattr(self, 'slot_hint_provider', None)
+        if not provider or not device_name or not self.current_profile:
+            return None
+        try:
+            mapping = provider() or {}
+        except Exception:
+            return None
+        for js_label, name in mapping.items():
+            if not name or name.strip() != device_name.strip():
+                continue
+            try:
+                instance = int(str(js_label).replace('js', ''))
+            except ValueError:
+                continue
+            slot = next((d for d in self.current_profile.devices
+                         if d.device_type == 'joystick' and d.instance == instance), None)
+            if slot is not None and not slot.product_name:
+                return f"js{instance}"
+        return None
+
     def get_device_bindings(self) -> list:
         """Get all bindings for the current device"""
         if not self.current_device or not self.current_profile:
@@ -1049,7 +1124,13 @@ class QtPdfDeviceWidget(QWidget):
                 current_vid_pid = self.current_device.vid_pid
             else:
                 current_vid_pid = self._current_device_vid_pid()
-            js_index = self.device_mapper.get_js_index_for_device(device_product_name, vid_pid=current_vid_pid)
+            # Export All Devices pins the slot from the profile entry; the
+            # name lookup keeps one slot per model, so it would pick the
+            # other stick when a profile has two of the same.
+            js_index = getattr(self, '_forced_js_index', None) or \
+                self.device_mapper.get_js_index_for_device(device_product_name, vid_pid=current_vid_pid)
+            if not js_index:
+                js_index = self._js_index_from_config(device_product_name)
             if not js_index:
                 logger.warning(f"No JS index found for device: {device_product_name}")
                 if hasattr(self.current_device, 'instance'):
@@ -1258,6 +1339,16 @@ class QtPdfDeviceWidget(QWidget):
                         # Integer: button number (e.g., 20 for standalone, 52 for Gladiator)
                         return f"js{js_num}_button{mapped_value}"
                     elif isinstance(mapped_value, str):
+                        # "[text]" is a fixed caption printed on the template,
+                        # not an input: nothing to click.
+                        if mapped_value.startswith('[') and mapped_value.endswith(']'):
+                            return None
+                        # SC names a combined stick's Z throttle "throttlez" (its X52
+                        # presets do). When the profile binds it that way, the Z box
+                        # must open and edit that binding, not a new js*_z one.
+                        if mapped_value.lower() == 'z' and self._profile_binds(f"js{js_num}_throttlez") \
+                                and not self._profile_binds(f"js{js_num}_z"):
+                            return f"js{js_num}_throttlez"
                         # String: direct identifier (e.g., "hat1_up" -> hat1_up)
                         return f"js{js_num}_{mapped_value}"
 
@@ -1268,6 +1359,14 @@ class QtPdfDeviceWidget(QWidget):
             return pdf_field_name
 
         return None
+
+    def _profile_binds(self, input_code: str) -> bool:
+        """True if any action in the current profile is bound to input_code."""
+        profile = self.current_profile
+        if not profile:
+            return False
+        return any((b.input_code or '').strip() == input_code
+                   for b in profile.get_all_bindings())
 
     def on_field_clicked(self, input_code: str, current_value: str):
         """Handle click on a PDF form field"""
@@ -1443,6 +1542,147 @@ class QtPdfDeviceWidget(QWidget):
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to export graphic:\n{str(e)}")
             self.status_label.setText("Export failed")
+
+    def _profile_device_entries(self) -> list:
+        """Device View entries for every joystick in the profile with a
+        template, connected or not, one entry per physical part: split
+        sticks give a stick and a SEM page, and the Omni toggle picks
+        between standard and OTA EVO variants."""
+        from exporters.device_pages_exporter import choose_template_variants
+
+        if not self.current_profile:
+            return []
+        joystick_devices = [
+            {'name': d.product_name, 'instance': d.instance,
+             'type': 'joystick', 'product_id': d.product_id}
+            for d in sorted(self.current_profile.devices, key=lambda d: d.instance)
+            if d.device_type == 'joystick' and d.product_name
+        ]
+        entries = []
+        seen = set()
+        for device_dict in joystick_devices:
+            device_entries = self._build_device_entries([device_dict])
+            templates = [self.find_template_by_name(data[2]) for _, data in device_entries]
+            keep = {t.name for t in choose_template_variants(
+                [t for t in templates if t], self.show_omni_only)}
+            for display_text, data in device_entries:
+                key = (data[1], data[2])
+                if data[2] in keep and key not in seen:
+                    seen.add(key)
+                    entries.append((display_text, data))
+        return entries
+
+    def export_all_devices(self):
+        """Save one PDF with a titled page per profile device."""
+        import tempfile
+        import shutil
+        from datetime import date
+        from PyQt6.QtWidgets import QFileDialog, QProgressDialog, QApplication
+        from exporters.device_pages_exporter import DevicePage, build_device_pages_pdf
+
+        if not self.current_profile:
+            QMessageBox.warning(self, "No Profile", "Load a profile first.")
+            return
+
+        entries = self._profile_device_entries()
+        if not entries:
+            QMessageBox.warning(
+                self, "No Devices",
+                "None of the devices in this profile has a device template."
+            )
+            return
+
+        default_name = f"SC_Devices_{date.today().isoformat()}.pdf"
+        settings = AppSettings()
+        sc_profiles_dir = settings.get_sc_profiles_directory()
+        default_path = (os.path.join(sc_profiles_dir, default_name)
+                        if sc_profiles_dir and os.path.exists(sc_profiles_dir)
+                        else default_name)
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Export All Devices", default_path, "PDF Document (*.pdf)"
+        )
+        if not file_path:
+            return
+        if not file_path.lower().endswith('.pdf'):
+            file_path += '.pdf'
+
+        progress = QProgressDialog("Rendering device pages…", "Cancel", 0, len(entries), self)
+        progress.setWindowTitle("Export All Devices")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+
+        # The per-device helpers read the "current device" state, so step it
+        # through each entry and put it back afterwards.
+        saved = (self.current_device, getattr(self, 'current_device_instance', None),
+                 self.current_template_search_name, self.current_template,
+                 self.current_field_values, dict(getattr(self, 'field_full_labels', {})))
+        temp_dir = tempfile.mkdtemp(prefix="scpe_devices_")
+        pages = []
+        failed = []        # template names whose page could not be made
+        try:
+            for i, (display_text, (device_name, instance, template_name)) in enumerate(entries):
+                progress.setValue(i)
+                progress.setLabelText(f"Rendering {template_name}…")
+                QApplication.processEvents()
+                if progress.wasCanceled():
+                    return
+
+                template = self.find_template_by_name(template_name)
+                if not template or not os.path.exists(template.pdf_path):
+                    logger.warning(f"Export all: no template file for {template_name}")
+                    failed.append(template_name)
+                    continue
+                self.current_device = device_name
+                self.current_device_instance = instance
+                self.current_template_search_name = template_name
+                self.current_template = template
+                # Entries come from the profile, whose instance is the js slot.
+                js_index = f"js{instance}" if isinstance(instance, int) and instance > 0 else None
+                self._forced_js_index = js_index
+                try:
+                    field_values = self.get_field_values_for_device()
+                finally:
+                    self._forced_js_index = None
+
+                page_pdf = os.path.join(temp_dir, f"page_{i:02d}.pdf")
+                if not self.pdf_manager.populate_pdf(template, field_values, page_pdf):
+                    logger.warning(f"Export all: failed to fill {template_name}")
+                    failed.append(template_name)
+                    continue
+
+                title = f"{template.name} · {js_index}" if js_index else template.name
+                pages.append(DevicePage(title=title, pdf_path=page_pdf))
+
+            progress.setValue(len(entries))
+            if not pages:
+                raise RuntimeError("No device page could be rendered")
+            count = build_device_pages_pdf(pages, file_path)
+            self.status_label.setText(
+                f"Exported {count} device(s) to {os.path.basename(file_path)}")
+            covered = {data[0] for _, data in entries}
+            no_template = sorted({
+                ' '.join(d.product_name.split()) for d in self.current_profile.devices
+                if d.device_type == 'joystick' and d.product_name
+                and d.product_name not in covered})
+            note = ("\n\nNo template yet, so not included:\n" + "\n".join(no_template)
+                    if no_template else "")
+            if failed:
+                note += ("\n\nCould not render, so not included:\n"
+                         + "\n".join(sorted(set(failed))))
+            QMessageBox.information(
+                self, "Success",
+                f"Exported {count} device page(s) to:\n{file_path}\n\n"
+                f"Open it on a tablet and swipe between devices.{note}")
+        except Exception as e:
+            logger.error(f"Export all devices failed: {e}", exc_info=True)
+            QMessageBox.critical(self, "Export Error", f"Failed to export devices:\n{e}")
+            self.status_label.setText("Export failed")
+        finally:
+            progress.close()
+            (self.current_device, self.current_device_instance,
+             self.current_template_search_name, self.current_template,
+             self.current_field_values, self.field_full_labels) = saved
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     def export_to_png(self, file_path: str):
         """Export scene to PNG"""

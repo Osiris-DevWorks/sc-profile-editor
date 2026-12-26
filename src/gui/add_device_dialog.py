@@ -57,7 +57,14 @@ class AddDeviceDialog(QDialog):
         slot_layout.addWidget(slot_label)
 
         self.slot_combo = QComboBox()
-        self.slot_combo.addItems(["-- Select --", "js1", "js2", "js3"])
+        # Offer only slots that don't already hold a named stick: adding to
+        # one would silently move that stick's bindings to the new device
+        taken = {f"js{d.instance}" for d in (self.current_profile.devices if self.current_profile else [])
+                 if d.device_type == 'joystick' and d.product_name}
+        # ...nor slots the Config tab has assigned to a stick
+        taken |= {js for js, name in (self.current_device_mapping or {}).items() if name}
+        self.slot_combo.addItem("-- Select --")
+        self.slot_combo.addItems([js for js in ("js1", "js2", "js3") if js not in taken])
         slot_layout.addWidget(self.slot_combo)
         slot_layout.addStretch()
 
@@ -103,8 +110,11 @@ class AddDeviceDialog(QDialog):
         # Group templates by manufacturer
         by_manufacturer = {}
         for template in eligible_templates:
-            # Skip if device is already in profile
-            if template.name in profile_device_names:
+            # Skip if device is already in profile, by template name or by a
+            # profile device (usually the stick's own USB name) it matches
+            patterns = [p.lower() for p in (getattr(template, 'device_match_patterns', None) or [])]
+            if template.name in profile_device_names or any(
+                    p in name.lower() for p in patterns for name in profile_device_names):
                 logger.debug(f"Skipping {template.name} - already in profile")
                 continue
 

@@ -27,6 +27,11 @@ class ConfigTab(QWidget):
 
     # Signal emitted when connected devices change
     devices_changed = pyqtSignal(list)  # Emits list of connected devices
+    # Emitted when the user clicks Check for Updates (MainWindow runs the check)
+    check_updates_requested = pyqtSignal()
+    # Emitted after Save Configuration or Add Device changes the js mapping,
+    # so MainWindow can apply it to the loaded profile and refresh its views
+    device_mapping_saved = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -247,6 +252,7 @@ class ConfigTab(QWidget):
         self.sc_profiles_path_input = QLineEdit()
         self.sc_profiles_path_input.setPlaceholderText("C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE\\USER\\Client\\0\\Controls\\Mappings")
         self.sc_profiles_path_input.setText(self.settings.get_sc_profiles_directory())
+        self.sc_profiles_path_input.editingFinished.connect(self._on_sc_directory_edited)
         path_input_layout.addWidget(self.sc_profiles_path_input)
 
         # Browse button
@@ -294,8 +300,33 @@ class ConfigTab(QWidget):
 
         layout.addWidget(tray_group)
 
+        # === UPDATES SECTION ===
+        updates_group = QGroupBox("Updates")
+        updates_layout = QHBoxLayout()
+        updates_layout.setContentsMargins(8, 5, 8, 8)
+        updates_group.setLayout(updates_layout)
+
+        self.update_status_label = QLabel("Checks GitHub for a new release each time the app starts.")
+        self.update_status_label.setProperty("role", "secondary")
+        self.update_status_label.setWordWrap(True)
+        updates_layout.addWidget(self.update_status_label, stretch=1)
+
+        self.check_updates_btn = QPushButton("Check for Updates")
+        self.check_updates_btn.clicked.connect(lambda: self.check_updates_requested.emit())
+        updates_layout.addWidget(self.check_updates_btn)
+
+        layout.addWidget(updates_group)
+
         # Load current filters into the list
         self.load_ignored_inputs()
+
+    def set_update_status(self, text: str):
+        """Show the result of the last update check next to the button."""
+        self.update_status_label.setText(text)
+
+    def set_check_updates_enabled(self, enabled: bool):
+        """Lock the button while a check or download is running."""
+        self.check_updates_btn.setEnabled(enabled)
 
     def _on_theme_changed(self, _index: int):
         """Defer the actual swap to the next event-loop tick. Calling
@@ -366,29 +397,11 @@ class ConfigTab(QWidget):
             self.devices_table.setMinimumHeight(total_height)
             self.devices_table.setMaximumHeight(total_height)
 
-            # Update mapping dropdowns with current devices
-            # Also clean up device_mapping to remove disconnected devices
-            connected_device_names = set()
-            for device in self.current_devices:
-                if device.get('type') == 'joystick':
-                    connected_device_names.add(device.get('name', f"Joystick {device.get('instance', 0)}"))
-
-            for combo in self.mapping_combos.values():
-                combo.blockSignals(True)
-                combo.clear()
-                combo.addItem("-- None --", None)
-
-                # Add all joystick devices
-                for device in self.current_devices:
-                    if device.get('type') == 'joystick':
-                        instance = device.get('instance', 0)
-                        product_name = device.get('name', f"Joystick {instance}")
-                        combo.addItem(product_name, product_name)
-
-                # Reset to "-- None --" - let on_refresh_devices_clicked or load_device_config handle restoration
-                combo.setCurrentIndex(0)
-
-                combo.blockSignals(False)
+            # Update the js1/js2/js3 dropdowns and keep the current
+            # assignment selected. (They used to reset to "-- None --" on
+            # every refresh, which runs each time this tab is shown, so the
+            # assignment looked lost after visiting another tab.)
+            self._rebuild_mapping_combos()
 
             # Note: Device cleanup is handled in on_refresh_devices_clicked() to avoid
             # modifying the mapping during a simple device list update
@@ -416,10 +429,28 @@ class ConfigTab(QWidget):
 
             self.refresh_devices()
 
-            # Always auto-populate based on current device detection
-            # This ensures the initial state reflects the actual connected devices
-            logger.info("Auto-detecting device mapping based on current detection")
-            self._auto_populate_internal()
+            connected = [d.get('name') for d in self.current_devices
+                         if d.get('type') == 'joystick' and d.get('name')]
+            saved = {k: v for k, v in (self.device_mapping or {}).items() if v}
+            if saved:
+                # Keep the whole saved assignment, unplugged sticks included,
+                # so the next Save doesn't drop their pins
+                self.device_mapping = dict(saved)
+                # Newly plugged sticks go to the empty slots, in order
+                for name in connected:
+                    if name in self.device_mapping.values():
+                        continue
+                    free = next((js for js in self.mapping_combos
+                                 if not self.device_mapping.get(js)), None)
+                    if free is None:
+                        break
+                    self.device_mapping[free] = name
+                logger.info(f"Restoring saved device mapping: {self.device_mapping}")
+                self._rebuild_mapping_combos()
+            else:
+                # Nothing saved for these sticks: auto-populate from detection order
+                logger.info("Auto-detecting device mapping based on current detection")
+                self._auto_populate_internal()
 
             # Capture the auto-populated mapping so Refresh will preserve it
             auto_detected_mapping = {}
@@ -447,7 +478,12 @@ class ConfigTab(QWidget):
             self.device_mapping = new_mapping
             logger.info(f"Device config saved: {new_mapping}")
 
-            QMessageBox.information(self, "Success", "Device configuration saved successfully!")
+            message = "Device configuration saved successfully!"
+            if self._current_profile is not None:
+                message += ("\n\nThe loaded profile now uses these joystick numbers. "
+                            "Save the profile to keep them in the file.")
+            self.device_mapping_saved.emit()
+            QMessageBox.information(self, "Success", message)
 
         except Exception as e:
             logger.error(f"Error saving device config: {e}", exc_info=True)
@@ -465,20 +501,10 @@ class ConfigTab(QWidget):
 
         # If user has saved a config, preserve it but clean up disconnected devices
         if self.device_mapping and any(self.device_mapping.values()):
-            # User has saved a custom mapping, preserve it
+            # User has saved a custom mapping, preserve it. Sticks that are
+            # unplugged right now keep their slot: a pin is only removed by
+            # setting the slot to None and saving.
             logger.info("Preserving saved device mapping after refresh")
-
-            # First, clean up mapping to remove disconnected devices
-            updated_mapping = {}
-            for js_label, device_name in self.device_mapping.items():
-                if device_name in connected_device_names:
-                    updated_mapping[js_label] = device_name
-                else:
-                    logger.info(f"Removing disconnected device {device_name} from {js_label}")
-
-            if updated_mapping != self.device_mapping:
-                self.device_mapping = updated_mapping
-                self.settings.set_device_config(updated_mapping, self.current_devices)
 
             # Now restore the (cleaned up) mapping to combos
             for js_label, combo in self.mapping_combos.items():
@@ -574,9 +600,9 @@ class ConfigTab(QWidget):
                 return
 
             # Import here to avoid circular imports
-            from src.gui.add_device_dialog import AddDeviceDialog
-            from src.graphics.pdf_template_manager import PDFTemplateManager
-            from src.main import get_resource_path
+            from gui.add_device_dialog import AddDeviceDialog
+            from graphics.pdf_template_manager import PDFTemplateManager
+            from utils.resource_path import get_resource_path
 
             # Get the PDF manager from main window or create one
             pdf_manager = PDFTemplateManager(get_resource_path("visual-templates"))
@@ -606,25 +632,75 @@ class ConfigTab(QWidget):
             slot_str: Joystick slot string (e.g., "js2")
         """
         try:
-            from src.models.profile_model import Device
+            from models.profile_model import Device
+            from utils.profile_devices import template_product_string
 
             # Extract slot number (js2 -> 2)
             slot_number = int(slot_str[2:])
 
-            # Create new Device object
-            new_device = Device(
-                device_type="joystick",
-                instance=slot_number,
-                product_name=template.name,
-                product_id=template.product_ids[0] if template.product_ids else None
-            )
+            # Use the connected stick's own name when one matches the
+            # template, so the js mapping, Device View and Check Profile
+            # all agree on it; else the template's name.
+            # Never pick a stick that already has another slot
+            # Count slots per name, so a second identical stick (two of the
+            # same model) can still be added while one is unassigned
+            from collections import Counter
+            slots_by_name = {}
+            for d in self._current_profile.devices:
+                if d.device_type == 'joystick' and d.product_name and d.instance != slot_number:
+                    slots_by_name.setdefault(d.product_name, set()).add(f"js{d.instance}")
+            for js, name in self.device_mapping.items():
+                if name and js != slot_str:
+                    slots_by_name.setdefault(name, set()).add(js)
+            connected_count = Counter(dev.get('name') for dev in self.current_devices
+                                      if dev.get('type') == 'joystick')
+            in_use = {name for name, slots in slots_by_name.items()
+                      if len(slots) >= max(connected_count.get(name, 0), 1)}
 
-            # Add to profile
-            self._current_profile.devices.append(new_device)
+            device = next((d for d in self._current_profile.devices
+                           if d.device_type == 'joystick' and d.instance == slot_number), None)
+            if device is not None and device.product_name:
+                QMessageBox.warning(
+                    self, "Slot In Use",
+                    f"{slot_str} already holds '{device.product_name}'. Pick an empty slot, "
+                    f"or change the assignment above and click Save Configuration.")
+                return
+
+            device_name = template.name
+            vid_pid = None
+            patterns = [p.lower() for p in (getattr(template, 'device_match_patterns', None) or [])]
+            matches = [dev for dev in self.current_devices
+                       if dev.get('type') == 'joystick' and dev.get('name')
+                       and any(p in dev['name'].lower() for p in patterns)]
+            free = [dev for dev in matches if dev['name'] not in in_use]
+            if matches and not free:
+                QMessageBox.warning(
+                    self, "Already Assigned",
+                    f"'{matches[0]['name']}' already has a slot. Change the assignment "
+                    f"above and click Save Configuration to move it.")
+                return
+            if free:
+                device_name = free[0]['name']
+                vid_pid = tuple(free[0]['vid_pid']) if free[0].get('vid_pid') else None
+            product_id, template_vid_pid = template_product_string(device_name, template.product_ids)
+            if vid_pid:
+                from utils.profile_devices import make_product_string
+                product_id = make_product_string(device_name, vid_pid)
+            else:
+                vid_pid = template_vid_pid
+
+            # Fill the profile's existing slot (a preset's anonymous
+            # "Joystick N") rather than declaring the slot twice
+            if device is None:
+                device = Device(device_type="joystick", instance=slot_number)
+                self._current_profile.devices.append(device)
+            device.product_name = device_name
+            device.product_id = product_id
+            device.vid_pid = vid_pid
             self._current_profile.is_modified = True
 
             # Update device mapping
-            self.device_mapping[slot_str] = template.name
+            self.device_mapping[slot_str] = device_name
 
             # Save device mapping
             self.settings.set_device_config(self.device_mapping, self.current_devices)
@@ -632,17 +708,20 @@ class ConfigTab(QWidget):
             # Rebuild the js1/js2/js3 combo dropdowns
             self._rebuild_mapping_combos()
 
-            # Emit devices_changed signal so Device View and other widgets update
+            # Let MainWindow refresh Device View and the Controls Table
+            self.device_mapping_saved.emit()
             self.devices_changed.emit(self.current_devices)
 
-            logger.info(f"Added device '{template.name}' to slot '{slot_str}'")
-            QMessageBox.information(
-                self,
-                "Device Added",
-                f"'{template.name}' has been added to slot '{slot_str}'.\n\n"
-                f"The device now appears in Device View and Controls Table.\n"
-                f"You can now map buttons to this device."
-            )
+            logger.info(f"Added device '{device_name}' to slot '{slot_str}'")
+            message = (f"'{device_name}' has been added to slot '{slot_str}'.\n\n"
+                       f"The device now appears in Device View and Controls Table.\n"
+                       f"You can now map buttons to this device.")
+            if not product_id:
+                # No VID/PID, so the file can't name the stick
+                message += ("\n\nThis stick isn't connected and its product ID isn't known, "
+                            "so the saved profile can't record which stick this slot is. "
+                            "Plug it in and add it again to keep it in the file.")
+            QMessageBox.information(self, "Device Added", message)
 
         except Exception as e:
             logger.error(f"Error adding device to profile: {e}", exc_info=True)
@@ -656,6 +735,12 @@ class ConfigTab(QWidget):
             for device in self.current_devices:
                 if device.get('type') == 'joystick':
                     connected_device_names.append(device.get('name', f"Joystick {device.get('instance', 0)}"))
+
+            # Keep saved-but-unplugged sticks selectable, so a Save doesn't
+            # silently drop their slot
+            for name in (self.device_mapping or {}).values():
+                if name and name not in connected_device_names:
+                    connected_device_names.append(name)
 
             # Add devices from the profile's device list
             if self._current_profile:
@@ -706,12 +791,23 @@ class ConfigTab(QWidget):
             )
 
             if selected_dir:
+                selected_dir = os.path.normpath(selected_dir)
                 self.sc_profiles_path_input.setText(selected_dir)
-                logger.info(f"Selected SC directory: {selected_dir}")
+                # Save right away: Import opens here, and a picked folder
+                # that waited on "Save SC Directory" was silently lost.
+                self.settings.set_sc_profiles_directory(selected_dir)
+                logger.info(f"Selected and saved SC directory: {selected_dir}")
 
         except Exception as e:
             logger.error(f"Error browsing directory: {e}", exc_info=True)
             QMessageBox.warning(self, "Browse Error", f"Failed to open directory browser:\n{e}")
+
+    def _on_sc_directory_edited(self):
+        """Save a typed folder as soon as editing ends, when it exists."""
+        directory = self.sc_profiles_path_input.text().strip()
+        if directory and os.path.isdir(directory) and \
+                os.path.normpath(directory) != os.path.normpath(self.settings.get_sc_profiles_directory()):
+            self.settings.set_sc_profiles_directory(os.path.normpath(directory))
 
     def on_save_sc_directory_clicked(self):
         """Handle Save SC Directory button click"""

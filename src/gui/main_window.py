@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                               QTextEdit, QTableWidget, QTableWidgetItem, QSplitter,
                               QLineEdit, QComboBox, QGroupBox, QCheckBox, QTabWidget,
                               QStyledItemDelegate, QDialog, QTextBrowser, QInputDialog,
-                              QListWidget, QListWidgetItem, QSystemTrayIcon, QMenu)
+                              QListWidget, QListWidgetItem, QSystemTrayIcon, QMenu,
+                              QApplication, QScrollArea, QFrame)
 from PyQt6.QtCore import Qt, QSortFilterProxyModel, QTimer, QUrl, QEvent, pyqtSignal
 from PyQt6.QtGui import QStandardItemModel, QStandardItem, QDesktopServices, QPixmap, QCursor, QIcon, QFont
 from PyQt6.QtGui import QAction
@@ -16,6 +17,10 @@ import os
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Update workers that outlived closeEvent's wait. Holding them here keeps the
+# QThread from being destroyed mid-run (which aborts the process).
+_ORPHANED_UPDATE_WORKERS = []
 
 
 def get_resource_path(relative_path):
@@ -37,6 +42,11 @@ from parser.label_generator import LabelGenerator
 from models.profile_model import ControlProfile
 from utils.settings import AppSettings
 from utils.version import get_version
+from utils.window_fit import fit_rect_to_screen
+from utils.app_updater import (AppUpdateCheckWorker, AppUpdateDownloadWorker,
+                               REQUEST_TIMEOUT_SECONDS, can_self_install,
+                               launch_installer)
+from gui.update_dialog import UpdateDialog
 from utils.device_splitter import get_device_for_input
 from gui.theme import action_button_stylesheet, get_title_color, BRAND_FONT_FAMILY
 
@@ -126,6 +136,14 @@ class MainWindow(QMainWindow):
 
         # Auto-load last profile after UI is shown (use QTimer to defer until after show())
         QTimer.singleShot(100, self.auto_load_last_profile)
+
+        # App self-update: one GitHub check per launch, after the window is up
+        self._update_check_worker = None
+        self._update_download_worker = None
+        self._update_progress = None
+        self._latest_release_url = None
+        self._manual_update_check = False
+        QTimer.singleShot(1500, lambda: self._run_app_update_check(manual=False))
 
     def setup_ui(self):
         """Set up the user interface"""
@@ -374,7 +392,22 @@ class MainWindow(QMainWindow):
         # Tab 3: Config (Device Configuration)
         from gui.config_tab import ConfigTab
         self.config_tab = ConfigTab()
-        self.tab_widget.addTab(self.config_tab, "Config")
+        # The Config tab is a tall stack of sections, and its devices table
+        # grows with every connected stick. Unwrapped, its height becomes the
+        # whole window's minimum height (over 1080 px), so the window can't be
+        # resized and its bottom sits off a 1920x1080 screen. Scroll it instead.
+        config_scroll = QScrollArea()
+        config_scroll.setWidgetResizable(True)
+        config_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        config_scroll.setWidget(self.config_tab)
+        self.tab_widget.addTab(config_scroll, "Config")
+
+        # Apply the Config tab's js assignment to the loaded profile
+        self.config_tab.device_mapping_saved.connect(self._on_device_mapping_saved)
+        # Device View uses the Config tab's on-screen assignment for profile
+        # slots that don't name a stick
+        if self.pdf_device_widget:
+            self.pdf_device_widget.slot_hint_provider = lambda: self.config_tab.device_mapping
 
         # Connect config tab device updates to Device View
         if self.pdf_device_widget:
@@ -549,6 +582,15 @@ class MainWindow(QMainWindow):
 
         # Status bar
         self.statusBar().showMessage("Ready")
+        # Right-hand version indicator: turns gold and clickable when a newer
+        # release is found (mirrors smart-citizen).
+        self._version_indicator = QLabel(f"v{self.version}")
+        self._version_indicator.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        self._version_indicator.mousePressEvent = self._on_version_indicator_clicked
+        self.statusBar().addPermanentWidget(self._version_indicator)
+        self.config_tab.check_updates_requested.connect(
+            lambda: self._run_app_update_check(manual=True)
+        )
 
     def _refresh_title_style(self):
         """Re-apply the per-theme color to the title label. The branded font
@@ -577,6 +619,46 @@ class MainWindow(QMainWindow):
         if state:
             self.restoreState(state)
             logger.debug("Restored window state")
+
+        # Fit once the window is on screen: only then does the frame
+        # (title bar and borders) have its real size.
+        self._fitted_to_screen = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._fitted_to_screen:
+            self._fitted_to_screen = True
+            QTimer.singleShot(0, self.fit_to_screen)
+
+    def fit_to_screen(self):
+        """Keep the whole window, title bar included, on the screen it opens on.
+
+        A geometry saved on a bigger monitor, or one older builds saved while
+        the window was forced taller than the screen, would otherwise put the
+        bottom of the window (and the resize edge) out of reach.
+        """
+        if self.isMaximized() or self.isFullScreen():
+            return
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        frame = self.frameGeometry()
+        geom = self.geometry()
+        # Frame thickness (title bar + borders) around the client area.
+        extra_w = frame.width() - geom.width()
+        extra_h = frame.height() - geom.height()
+        target = fit_rect_to_screen(
+            (frame.x(), frame.y(), frame.width(), frame.height()),
+            (avail.x(), avail.y(), avail.width(), avail.height()),
+        )
+        if target == (frame.x(), frame.y(), frame.width(), frame.height()):
+            return
+        x, y, w, h = target
+        self.resize(max(w - extra_w, self.minimumSizeHint().width()),
+                    max(h - extra_h, 1))
+        self.move(x, y)
+        logger.debug(f"Fitted window to screen: {target}")
 
     def setup_tray_icon(self):
         """Set up the system tray icon and its context menu"""
@@ -668,11 +750,201 @@ class MainWindow(QMainWindow):
         # Call parent implementation for other events
         super().changeEvent(event)
 
+    # ── App self-update (ported from smart-citizen) ─────────────────────────
+
+    def _run_app_update_check(self, manual: bool) -> None:
+        """Start one AppUpdateCheckWorker; no-op if a check or download runs."""
+        if self._update_check_worker is not None or self._update_download_worker is not None:
+            logger.debug("Update check/download already running; ignoring request")
+            return
+        self._manual_update_check = manual
+        worker = AppUpdateCheckWorker(self)
+        self._update_check_worker = worker
+        worker.update_available.connect(self._on_update_available)
+        worker.up_to_date.connect(self._on_update_up_to_date)
+        worker.check_error.connect(self._on_update_check_error)
+        worker.check_finished.connect(self._on_update_check_finished)
+        self.config_tab.set_check_updates_enabled(False)
+        self.config_tab.set_update_status("Checking for updates…")
+        self.config_tab.update_status_label.setToolTip("")
+        worker.start()
+
+    def _on_update_check_finished(self) -> None:
+        worker = self._update_check_worker
+        self._update_check_worker = None
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+        if self._update_download_worker is None:
+            self.config_tab.set_check_updates_enabled(True)
+
+    def _on_update_available(self, latest: str, url: str, body: str,
+                             asset_url: str, asset_size: int,
+                             asset_sha256: str = "") -> None:
+        current = self.version
+        self._latest_release_url = url
+        self._version_indicator.setText(f"v{current} · Update available: v{latest}")
+        self._version_indicator.setStyleSheet(
+            "font-size: 11px; padding: 0 8px; color: #c9a961; font-weight: bold;"
+        )
+        self._version_indicator.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._version_indicator.setToolTip(f"Open the v{latest} release page")
+        self.config_tab.set_update_status(f"Version {latest} is available (you have {current}).")
+
+        # Auto-install only a verifiable installer: no SHA-256 from GitHub
+        # means the release page instead.
+        can_auto_update = bool(asset_url) and bool(asset_sha256) and can_self_install()
+        dlg = UpdateDialog(
+            self,
+            latest=latest,
+            current=current,
+            notes_html=self.markdown_to_html(body),
+            can_auto_update=can_auto_update,
+        )
+        dlg.exec()
+
+        if dlg.choice == UpdateDialog.CHOICE_UPDATE:
+            if self._confirm_discard_for_update():
+                self._start_update_download(latest, asset_url, asset_size, asset_sha256)
+        elif dlg.choice == UpdateDialog.CHOICE_OPEN_PAGE:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _confirm_discard_for_update(self) -> bool:
+        """The installer closes the app; warn first if the profile has unsaved edits."""
+        profile = self.current_profile
+        if profile is None or not getattr(profile, "is_modified", False):
+            return True
+        answer = QMessageBox.warning(
+            self,
+            "Unsaved Changes",
+            "The update closes SC Profile Editor, and your profile has unsaved "
+            "changes that would be lost.\n\nUpdate anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _on_update_up_to_date(self, current: str) -> None:
+        self._latest_release_url = None
+        self.config_tab.set_update_status(f"You have the latest version ({current}).")
+        if self._manual_update_check:
+            QMessageBox.information(
+                self, "No Updates",
+                f"You have the latest version of SC Profile Editor ({current}).",
+            )
+
+    def _on_update_check_error(self, message: str) -> None:
+        self.config_tab.set_update_status("Couldn't check for updates. Try again later.")
+        self.config_tab.update_status_label.setToolTip(message)
+        if self._manual_update_check:
+            QMessageBox.warning(
+                self, "Update Check Failed",
+                f"Couldn't reach GitHub to check for updates.\n\n{message}",
+            )
+
+    def _on_version_indicator_clicked(self, _event) -> None:
+        if self._latest_release_url:
+            QDesktopServices.openUrl(QUrl(self._latest_release_url))
+
+    def _start_update_download(self, latest: str, asset_url: str, asset_size: int,
+                               asset_sha256: str = "") -> None:
+        """Download the release installer with a progress dialog, then install."""
+        from PyQt6.QtWidgets import QProgressDialog
+
+        label = f"Downloading SC Profile Editor v{latest}…"
+        progress = QProgressDialog(label, "Cancel", 0, 100, self)
+        progress.setWindowTitle("Updating SC Profile Editor")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setValue(0)
+        self._update_progress = progress
+
+        worker = AppUpdateDownloadWorker(asset_url, asset_size, self,
+                                         expected_sha256=asset_sha256)
+        self._update_download_worker = worker
+        self.config_tab.set_check_updates_enabled(False)
+
+        def on_progress(done: int, total: int, msg: str) -> None:
+            if self._update_progress is None:
+                return
+            if total > 0:
+                self._update_progress.setMaximum(100)
+                self._update_progress.setValue(min(100, int(done * 100 / total)))
+            else:
+                self._update_progress.setMaximum(0)  # busy indicator
+            self._update_progress.setLabelText(f"{label}\n{msg}")
+
+        worker.progress.connect(on_progress)
+        worker.download_finished.connect(self._on_update_download_finished)
+        worker.download_error.connect(self._on_update_download_error)
+        worker.download_done.connect(self._on_update_download_done)
+        progress.canceled.connect(worker.requestInterruption)
+        worker.start()
+
+    def _close_update_progress(self) -> None:
+        if self._update_progress is not None:
+            self._update_progress.close()
+            self._update_progress = None
+
+    def _on_update_download_finished(self, installer_path: str) -> None:
+        self._close_update_progress()
+        if not launch_installer(installer_path):
+            QMessageBox.warning(
+                self, "Update Failed",
+                "The update installer couldn't be started. You can run it "
+                f"yourself from:\n\n{installer_path}",
+            )
+            return
+        logger.info("Exiting so the update installer can replace the app")
+        self.quit_application()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _on_update_download_error(self, message: str) -> None:
+        self._close_update_progress()
+        if "cancelled" in message.lower():
+            self.config_tab.set_update_status("Update download cancelled.")
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Update Download Failed")
+        box.setText(f"The update couldn't be downloaded.\n\n{message}")
+        page_btn = box.addButton("Open Release Page", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is page_btn and self._latest_release_url:
+            QDesktopServices.openUrl(QUrl(self._latest_release_url))
+
+    def _on_update_download_done(self) -> None:
+        worker = self._update_download_worker
+        self._update_download_worker = None
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+        self.config_tab.set_check_updates_enabled(True)
+
     def closeEvent(self, event):
         """Save window state before closing"""
         self.settings.set_window_geometry(self.saveGeometry())
         self.settings.set_window_state(self.saveState())
         logger.debug("Saved window state")
+
+        # Don't leave an update thread running while the app tears down.
+        # A blocked urlopen/read only notices the interruption when its
+        # socket times out, so wait past REQUEST_TIMEOUT_SECONDS: destroying
+        # a running QThread aborts the process.
+        for worker in (self._update_check_worker, self._update_download_worker):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+                self.hide()  # don't show a frozen window while we wait
+                if not worker.wait((REQUEST_TIMEOUT_SECONDS + 2) * 1000):
+                    # Still stuck: unparent it so the window's teardown
+                    # doesn't destroy it mid-run; the process exit ends it.
+                    worker.setParent(None)
+                    _ORPHANED_UPDATE_WORKERS.append(worker)
 
         # Hide and clean up tray icon when closing
         if self.tray_icon:
@@ -950,9 +1222,37 @@ class MainWindow(QMainWindow):
         # Update profile info label
         self.profile_info_label.setText(f"Profile: {profile.profile_name}")
 
+        # Name the profile's joystick slots and add connected sticks before
+        # anything reads profile.devices (the disconnected warning, the
+        # table's device column, Device View).
+        self._add_missing_joystick_devices()
+
         # Check if any joystick devices in profile are disconnected
         self._check_and_warn_disconnected_devices(profile)
 
+        self._update_profile_summary()
+
+        # Populate controls table
+        self.populate_controls_table()
+
+        # Apply filters to show the rows (important when loading a new profile)
+        self.apply_filters()
+
+        # Load profile into Device View widget with updated device mapper
+        if self.pdf_device_widget:
+            self.pdf_device_widget.load_profile(profile)
+            self.pdf_device_widget.refresh_device_mapper()
+            logger.debug("Loaded profile into Device View with updated device mapper")
+
+        # Update Config tab with current profile (for add device feature)
+        if hasattr(self, 'config_tab'):
+            self.config_tab.set_current_profile(profile)
+
+    def _update_profile_summary(self):
+        """Fill the profile summary box from the current profile."""
+        profile = self.current_profile
+        if not profile:
+            return
         # Build summary text
         summary_parts = []
         summary_parts.append(f"Profile Name: {profile.profile_name}")
@@ -986,26 +1286,6 @@ class MainWindow(QMainWindow):
                 summary_parts.append(f"  ... and {len(profile.categories) - 5} more")
 
         self.profile_summary.setText('\n'.join(summary_parts))
-
-        # Populate controls table
-        self.populate_controls_table()
-
-        # Apply filters to show the rows (important when loading a new profile)
-        self.apply_filters()
-
-        # Ensure joystick devices are in the profile before loading into Device View
-        # This is important for profiles loaded from disk that don't have joystick devices
-        self._add_missing_joystick_devices()
-
-        # Load profile into Device View widget with updated device mapper
-        if self.pdf_device_widget:
-            self.pdf_device_widget.load_profile(profile)
-            self.pdf_device_widget.refresh_device_mapper()
-            logger.debug("Loaded profile into Device View with updated device mapper")
-
-        # Update Config tab with current profile (for add device feature)
-        if hasattr(self, 'config_tab'):
-            self.config_tab.set_current_profile(profile)
 
     def populate_controls_table(self):
         """Populate the controls table with bindings"""
@@ -1154,7 +1434,19 @@ class MainWindow(QMainWindow):
             if match:
                 instance = int(match.group(1))
 
-                # First, try to find the actual connected device with this instance number
+                # The profile's own device for this slot is the truth for jsN
+                # (the connected-device instance is pygame's order, which can
+                # differ from the js numbers the user assigned).
+                if self.current_profile:
+                    for device in self.current_profile.devices:
+                        if device.device_type == 'joystick' and device.instance == instance:
+                            if device.product_name:
+                                return get_device_for_input(device.product_name, input_code)
+                            # Declared but unnamed: don't guess from detection
+                            # order, which could repeat another jsN's stick
+                            return f"Joystick {instance}"
+
+                # Next, try the connected device with this instance number
                 if hasattr(self, 'config_tab') and self.config_tab and hasattr(self.config_tab, 'current_devices'):
                     for connected_device in self.config_tab.current_devices:
                         if (connected_device.get('type') == 'joystick' and
@@ -1193,10 +1485,14 @@ class MainWindow(QMainWindow):
             if input_code and not input_code.endswith('_'):
                 input_codes.add(input_code)
 
-        # Always include keyboard, mouse, and joystick options
+        # Always include keyboard, mouse, and the profile's joysticks (a blank
+        # profile has no joystick bindings yet, but its sticks should be listed)
         devices.add("Keyboard")
         devices.add("Mouse")
-        # Joysticks will be added dynamically if present in bindings
+        if self.current_profile:
+            for device in self.current_profile.devices:
+                if device.device_type == 'joystick' and device.product_name:
+                    devices.add(self.parse_device_from_input(f"js{device.instance}_button1"))
 
         # Save current selections before clearing
         current_device = self.device_filter.currentText()
@@ -2156,6 +2452,27 @@ class MainWindow(QMainWindow):
         if self.pdf_device_widget and self.pdf_device_widget.current_device:
             self.pdf_device_widget.load_device_pdf()
 
+    def _on_device_mapping_saved(self):
+        """Config tab saved a js assignment: make the loaded profile's slots match it."""
+        if not self.current_profile:
+            return
+        try:
+            from utils.profile_devices import apply_slot_mapping
+            v2 = self.settings.get_device_config_with_vid_pid() if self.settings else {}
+            changes = apply_slot_mapping(self.current_profile, v2, self.config_tab.current_devices)
+            if changes:
+                self.current_profile.mark_modified()
+                logger.info(f"Applied Config tab js mapping to profile: {changes}")
+            # Repaint everything that reads profile.devices, even when only
+            # Add Device changed it (it edits the profile itself)
+            self._update_profile_summary()
+            if self.pdf_device_widget:
+                self.pdf_device_widget.load_profile(self.current_profile)
+                self.pdf_device_widget.refresh_device_mapper()
+            self.on_profile_modified()
+        except Exception as e:
+            logger.error(f"Could not apply device mapping to profile: {e}", exc_info=True)
+
     def _add_missing_joystick_devices(self):
         """
         Ensure currently connected joystick devices are in the profile.
@@ -2181,6 +2498,24 @@ class MainWindow(QMainWindow):
             # Load device mapping from settings (user's configured device-to-js mappings)
             device_mapping = self.settings.get_device_config() if self.settings else {}
             logger.info(f"_add_missing_joystick_devices: Loaded device mapping: {device_mapping}")
+
+            # Name joystick slots the profile declares without a device
+            # (presets, blank profiles, layouts saved with no <options>).
+            try:
+                from utils.profile_devices import name_unnamed_joystick_slots
+                v2 = self.settings.get_device_config_with_vid_pid() if self.settings else {}
+                named = name_unnamed_joystick_slots(self.current_profile, v2, connected_devices)
+                if named:
+                    devices_added = True
+                    # Mark modified so Save writes the names into the file
+                    self.current_profile.mark_modified()
+                    if hasattr(self, 'save_profile_btn'):
+                        self.save_profile_btn.setEnabled(True)
+                    self.statusBar().showMessage(
+                        "Joystick slots named from your Config tab: " + ", ".join(named)
+                        + ". Save the profile to keep them.", 8000)
+            except Exception as e:
+                logger.warning(f"_add_missing_joystick_devices: Could not name profile slots: {e}", exc_info=True)
 
             # Log current profile devices
             logger.debug(f"_add_missing_joystick_devices: Profile currently has {len(self.current_profile.devices)} devices:")
@@ -2218,7 +2553,13 @@ class MainWindow(QMainWindow):
                     for d in self.current_profile.devices
                 )
 
-                if already_in_profile:
+                # The same stick may already sit in another slot
+                same_device_in_profile = any(
+                    d.device_type == 'joystick' and d.product_name == device_name
+                    for d in self.current_profile.devices
+                )
+
+                if already_in_profile or same_device_in_profile:
                     logger.debug(f"_add_missing_joystick_devices: Device {device_name} (js{instance}) already in profile")
                 else:
                     # Synthesize the SC-format Product string from VID/PID so
@@ -2373,6 +2714,10 @@ class MainWindow(QMainWindow):
 
             disconnected = []
             for profile_device in profile_joysticks:
+                if not profile_device.product_name and not profile_device.vid_pid:
+                    # The profile doesn't say which stick this slot is, so it
+                    # can't be "not connected"
+                    continue
                 device_name = profile_device.product_name or f"Joystick {profile_device.instance}"
                 is_connected = self._is_profile_joystick_connected(
                     profile_device, connected_joysticks, device_mapping

@@ -162,6 +162,14 @@ The **Device View** tab shows interactive visual representations of your control
 4. Choose format (PNG or PDF) and location
 5. Use for reference or printing
 
+**To export every device into one PDF (for a tablet):**
+1. Switch to **Device View** tab
+2. Click **"Export All Devices…"**
+3. Choose where to save the PDF
+4. Open it on a tablet or PC and swipe (or use the arrow keys) to move between devices; the bookmarks jump straight to one
+
+Every device in your profile that has a template gets a page, whether or not it is connected. Devices without a template are listed after the export.
+
 ### Exporting Your Profile
 
 All export buttons are in the top header. Exports respect your current view (default or detailed):
@@ -179,6 +187,10 @@ All export buttons are in the top header. Exports respect your current view (def
 - Includes: Title page, device information, formatted table
 
 All exports use the **"Show Detailed"** setting - uncheck it for simplified exports, check it for complete details.
+
+### Updating SC Profile Editor
+
+SCPE checks GitHub for a new release each time it starts. When one is out, a window shows what's new: click **Update Now** and SCPE downloads the installer, closes, installs the update and reopens by itself. Your settings and custom labels are kept. Save any profile edits first (SCPE warns you if you haven't). Click **Later** to skip it for now; the version in the bottom-right corner stays gold and opens the release page when clicked. You can also check any time from **Config → Updates → Check for Updates**.
 
 ### Checking a Profile for Problems
 
@@ -230,12 +242,14 @@ The application is built around four main tabs:
 - Populated with your custom action labels
 - Updates in real-time when labels change
 - Supports export to PNG or PDF
+- Export All Devices saves every device to one multi-page PDF
 
 #### Config Tab
 - **Connected Devices:** Lists all currently connected input devices
 - **Device-to-Joystick Mapping:** Configure which physical device maps to which joystick slot
 - **SC Profiles Directory:** Specify location of your Star Citizen profiles folder
 - **Merge Default Bindings:** Optionally populate unmapped actions with SC defaults
+- **Updates:** Shows whether a newer release is out; **Check for Updates** checks GitHub now
 
 #### About Tab
 - Project information and acknowledgements
@@ -271,6 +285,7 @@ The application includes PDF templates for 20+ devices:
 - **VKB:** Gladiator (EVO/SCG variants), Gunfighter (MCG/SCG), Space Sim Module, STECS Throttle, Throttle Quadrants, F16 MFD
 - **VPC:** Alpha Prime grip (left/right, on a MongoosT-50CM3 base)
 - **Thrustmaster:** T.16000M, TWCS Throttle
+- **Logitech/Saitek:** X52, X52 Pro, X56 (stick and throttle)
 
 For devices without templates, you can still use the Controls Table, CSV, PDF, and Word exports.
 
